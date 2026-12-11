@@ -1,16 +1,25 @@
 'use client'
 
 import { useState } from 'react'
-import { Sidebar } from './sidebar'
+import { usePathname } from 'next/navigation'
+import { primaryNav, Sidebar } from './sidebar'
 import { Topbar } from './topbar'
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
-  const [active, setActive] = useState('Overview')
+  const pathname = usePathname()
+  const routeLabel = primaryNav.find((item) => item.href === pathname)?.label ?? 'Overview'
+  const [selected, setSelected] = useState<{ path: string; label: string } | null>(null)
+  const active = selected?.path === pathname ? selected.label : routeLabel
   const [open, setOpen] = useState(false)
 
   return (
     <div className="flex min-h-dvh bg-background">
-      <Sidebar active={active} onNavigate={setActive} open={open} onClose={() => setOpen(false)} />
+      <Sidebar
+        active={active}
+        onNavigate={(label) => setSelected({ path: pathname, label })}
+        open={open}
+        onClose={() => setOpen(false)}
+      />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar title={active} onMenu={() => setOpen(true)} />
         <main id="main" className="flex-1 px-4 py-6 md:px-6 lg:px-8 lg:py-8">

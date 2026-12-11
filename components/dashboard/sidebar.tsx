@@ -16,6 +16,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react'
+import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import { currentUser } from '@/lib/dashboard-data'
 import { Logo } from './logo'
@@ -23,14 +24,15 @@ import { Logo } from './logo'
 export type NavItem = {
   label: string
   icon: LucideIcon
+  href?: string
   badge?: number
   highlight?: boolean
 }
 
 export const primaryNav: NavItem[] = [
-  { label: 'Overview', icon: LayoutGrid },
+  { label: 'Overview', icon: LayoutGrid, href: '/' },
   { label: 'Smart Action Center', icon: Zap, badge: 4, highlight: true },
-  { label: 'Clients & CRM', icon: UsersRound },
+  { label: 'Clients & CRM', icon: UsersRound, href: '/clients' },
   { label: 'Projects', icon: FolderKanban },
   { label: 'Tasks', icon: ListChecks, badge: 11 },
   { label: 'Team', icon: Users },
@@ -52,10 +54,10 @@ type SidebarProps = {
 function NavButton({ item, active, onClick }: { item: NavItem; active: boolean; onClick: () => void }) {
   const Icon = item.icon
   return (
-    <a
-      href="#"
+    <Link
+      href={item.href ?? '#'}
       onClick={(e) => {
-        e.preventDefault()
+        if (!item.href) e.preventDefault()
         onClick()
       }}
       aria-current={active ? 'page' : undefined}
@@ -95,7 +97,7 @@ function NavButton({ item, active, onClick }: { item: NavItem; active: boolean; 
           <span className="sr-only"> items</span>
         </span>
       ) : null}
-    </a>
+    </Link>
   )
 }
 

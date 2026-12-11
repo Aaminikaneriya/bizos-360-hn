@@ -13,7 +13,7 @@ export type Kpi = {
   delta: number
   deltaLabel: string
   trend: number[]
-  icon: 'clients' | 'projects' | 'tasks' | 'revenue'
+  icon: 'clients' | 'projects' | 'tasks' | 'revenue' | 'active' | 'leads' | 'followups'
 }
 
 export const kpis: Kpi[] = [
