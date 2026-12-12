@@ -7,7 +7,9 @@ import { Topbar } from './topbar'
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
-  const [active, setActive] = useState(() => primaryNav.find((item) => item.href === pathname)?.label ?? 'Overview')
+  const [active, setActive] = useState(() => primaryNav.find(
+      (item) => item.href && (item.href === '/' ? pathname === '/' : pathname === item.href || pathname.startsWith(`${item.href}/`)),
+    )?.label ?? 'Overview')
   const [open, setOpen] = useState(false)
 
   return (

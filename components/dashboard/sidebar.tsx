@@ -33,7 +33,7 @@ export const primaryNav: NavItem[] = [
   { label: 'Overview', icon: LayoutGrid, href: '/' },
   { label: 'Smart Action Center', icon: Zap, badge: 4, highlight: true },
   { label: 'Clients & CRM', icon: UsersRound },
-  { label: 'Projects', icon: FolderKanban },
+  { label: 'Projects', icon: FolderKanban, href: '/projects' },
   { label: 'Tasks', icon: ListChecks, href: '/tasks', badge: 11 },
   { label: 'Team', icon: Users },
   { label: 'Invoices & Payments', icon: ReceiptText },
