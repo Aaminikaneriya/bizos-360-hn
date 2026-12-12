@@ -1,4 +1,14 @@
-import { ArrowDownRight, ArrowUpRight, CircleDollarSign, FolderKanban, ListChecks, UsersRound } from 'lucide-react'
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  BellRing,
+  CircleDollarSign,
+  FolderKanban,
+  ListChecks,
+  Sparkles,
+  UserRoundCheck,
+  UsersRound,
+} from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { Kpi } from '@/lib/dashboard-data'
 
@@ -7,6 +17,9 @@ const icons = {
   projects: FolderKanban,
   tasks: ListChecks,
   revenue: CircleDollarSign,
+  active: UserRoundCheck,
+  leads: Sparkles,
+  followups: BellRing,
 }
 
 function Sparkline({ points, id }: { points: number[]; id: string }) {
@@ -35,7 +48,7 @@ function Sparkline({ points, id }: { points: number[]; id: string }) {
 export function KpiCard({ kpi, delay = 0 }: { kpi: Kpi; delay?: number }) {
   const Icon = icons[kpi.icon]
   // Fewer pending tasks is good, so a negative delta is shown as positive for that metric.
-  const isGood = kpi.icon === 'tasks' ? kpi.delta < 0 : kpi.delta >= 0
+  const isGood = kpi.icon === 'tasks' || kpi.icon === 'followups' ? kpi.delta < 0 : kpi.delta >= 0
   const Arrow = kpi.delta >= 0 ? ArrowUpRight : ArrowDownRight
 
   return (

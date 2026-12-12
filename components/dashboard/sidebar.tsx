@@ -32,7 +32,7 @@ export type NavItem = {
 export const primaryNav: NavItem[] = [
   { label: 'Overview', icon: LayoutGrid, href: '/' },
   { label: 'Smart Action Center', icon: Zap, badge: 4, highlight: true },
-  { label: 'Clients & CRM', icon: UsersRound },
+  { label: 'Clients & CRM', icon: UsersRound, href: '/clients' },
   { label: 'Projects', icon: FolderKanban },
   { label: 'Tasks', icon: ListChecks, href: '/tasks', badge: 11 },
   { label: 'Team', icon: Users },
