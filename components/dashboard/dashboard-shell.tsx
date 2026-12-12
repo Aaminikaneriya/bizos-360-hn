@@ -1,11 +1,13 @@
 'use client'
 
+import { usePathname } from 'next/navigation'
 import { useState } from 'react'
-import { Sidebar } from './sidebar'
+import { primaryNav, Sidebar } from './sidebar'
 import { Topbar } from './topbar'
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
-  const [active, setActive] = useState('Overview')
+  const pathname = usePathname()
+  const [active, setActive] = useState(() => primaryNav.find((item) => item.href === pathname)?.label ?? 'Overview')
   const [open, setOpen] = useState(false)
 
   return (
