@@ -1,3 +1,4 @@
+
 'use client'
 
 import {
@@ -33,7 +34,7 @@ export const primaryNav: NavItem[] = [
   { label: 'Overview', icon: LayoutGrid, href: '/' },
   { label: 'Smart Action Center', icon: Zap, badge: 4, highlight: true },
   { label: 'Clients & CRM', icon: UsersRound, href: '/clients' },
-  { label: 'Projects', icon: FolderKanban },
+  { label: 'Projects', icon: FolderKanban, href: '/projects' },
   { label: 'Tasks', icon: ListChecks, href: '/tasks', badge: 11 },
   { label: 'Team', icon: Users },
   { label: 'Invoices & Payments', icon: ReceiptText },
@@ -42,7 +43,10 @@ export const primaryNav: NavItem[] = [
   { label: 'Announcements', icon: Megaphone },
 ]
 
-const settingsNav: NavItem = { label: 'Settings', icon: Settings }
+const settingsNav: NavItem = {
+  label: 'Settings',
+  icon: Settings,
+}
 
 type SidebarProps = {
   active: string
@@ -51,8 +55,17 @@ type SidebarProps = {
   onClose: () => void
 }
 
-function NavButton({ item, active, onClick }: { item: NavItem; active: boolean; onClick: () => void }) {
+function NavButton({
+  item,
+  active,
+  onClick,
+}: {
+  item: NavItem
+  active: boolean
+  onClick: () => void
+}) {
   const Icon = item.icon
+
   return (
     <Link
       href={item.href ?? '#'}
@@ -76,20 +89,27 @@ function NavButton({ item, active, onClick }: { item: NavItem; active: boolean; 
           active ? 'opacity-100' : 'opacity-0',
         )}
       />
+
       <Icon
         className={cn(
           'size-[18px] shrink-0 transition-colors',
-          active ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground',
+          active
+            ? 'text-primary'
+            : 'text-muted-foreground group-hover:text-foreground',
         )}
         strokeWidth={1.75}
         aria-hidden="true"
       />
+
       <span className="truncate">{item.label}</span>
+
       {item.badge ? (
         <span
           className={cn(
             'ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-medium tabular-nums',
-            item.highlight ? 'bg-gold text-foreground' : 'bg-muted text-muted-foreground',
+            item.highlight
+              ? 'bg-gold text-foreground'
+              : 'bg-muted text-muted-foreground',
             active && !item.highlight && 'bg-card text-primary',
           )}
         >
@@ -101,7 +121,12 @@ function NavButton({ item, active, onClick }: { item: NavItem; active: boolean; 
   )
 }
 
-export function Sidebar({ active, onNavigate, open, onClose }: SidebarProps) {
+export function Sidebar({
+  active,
+  onNavigate,
+  open,
+  onClose,
+}: SidebarProps) {
   return (
     <>
       <div
@@ -112,15 +137,19 @@ export function Sidebar({ active, onNavigate, open, onClose }: SidebarProps) {
           open ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
       />
+
       <aside
         aria-label="Primary"
         className={cn(
           'fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-sidebar-border bg-sidebar transition-transform duration-300 ease-out lg:sticky lg:top-0 lg:h-dvh lg:w-[264px] lg:translate-x-0',
-          open ? 'translate-x-0 shadow-(--shadow-lift)' : '-translate-x-full',
+          open
+            ? 'translate-x-0 shadow-(--shadow-lift)'
+            : '-translate-x-full',
         )}
       >
         <div className="flex h-16 items-center justify-between px-5">
           <Logo />
+
           <button
             type="button"
             onClick={onClose}
@@ -139,18 +168,31 @@ export function Sidebar({ active, onNavigate, open, onClose }: SidebarProps) {
             <span className="flex size-8 items-center justify-center rounded-lg bg-gold-soft text-xs font-bold text-gold-foreground">
               OL
             </span>
+
             <span className="flex min-w-0 flex-col">
-              <span className="truncate text-[13px] font-semibold text-foreground">{currentUser.workspace}</span>
-              <span className="text-[11px] text-muted-foreground">Business plan · 42 seats</span>
+              <span className="truncate text-[13px] font-semibold text-foreground">
+                {currentUser.workspace}
+              </span>
+              <span className="text-[11px] text-muted-foreground">
+                Business plan · 42 seats
+              </span>
             </span>
-            <ChevronsUpDown className="ml-auto size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+
+            <ChevronsUpDown
+              className="ml-auto size-4 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
           </button>
         </div>
 
-        <nav aria-label="Main navigation" className="scrollbar-thin flex-1 overflow-y-auto px-4 pb-4">
+        <nav
+          aria-label="Main navigation"
+          className="scrollbar-thin flex-1 overflow-y-auto px-4 pb-4"
+        >
           <p className="px-3 pt-3 pb-2 font-mono text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
             Workspace
           </p>
+
           <ul className="flex flex-col gap-0.5">
             {primaryNav.map((item) => (
               <li key={item.label}>
@@ -176,13 +218,19 @@ export function Sidebar({ active, onNavigate, open, onClose }: SidebarProps) {
               onClose()
             }}
           />
+
           <div className="mt-3 flex items-center gap-3 rounded-xl bg-muted px-3 py-3">
             <span className="flex size-9 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
               {currentUser.initials}
             </span>
+
             <span className="flex min-w-0 flex-col">
-              <span className="truncate text-[13px] font-semibold text-foreground">{currentUser.fullName}</span>
-              <span className="truncate text-[11px] text-muted-foreground">{currentUser.role}</span>
+              <span className="truncate text-[13px] font-semibold text-foreground">
+                {currentUser.fullName}
+              </span>
+              <span className="truncate text-[11px] text-muted-foreground">
+                {currentUser.role}
+              </span>
             </span>
           </div>
         </div>

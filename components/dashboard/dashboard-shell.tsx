@@ -10,7 +10,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
 
   const routeLabel =
-    primaryNav.find((item) => item.href === pathname)?.label ?? 'Overview'
+    primaryNav.find((item) =>
+      item.href === '/'
+        ? pathname === '/'
+        : pathname === item.href || pathname.startsWith(`${item.href}/`)
+    )?.label ?? 'Overview'
 
   const [selected, setSelected] = useState<{
     path: string
