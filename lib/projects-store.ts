@@ -1,11 +1,12 @@
 'use client'
 
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { seedProjects, type Project } from '@/lib/projects-data'
 
-// In-memory store so projects created on /projects stay available on /projects/[id]
-// during client-side navigation. Resets on full reload (frontend-only mock data).
+const STORAGE_KEY = 'bizos_projects_v1'
+
 let projects: Project[] = seedProjects
+let hydrated = false
 const listeners = new Set<() => void>()
 
 function subscribe(listener: () => void) {
@@ -16,12 +17,36 @@ function subscribe(listener: () => void) {
 const getSnapshot = () => projects
 const getServerSnapshot = () => seedProjects
 
+function hydrateOnce() {
+  if (hydrated || typeof window === 'undefined') return
+  hydrated = true
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY)
+    if (raw) {
+      projects = JSON.parse(raw) as Project[]
+      listeners.forEach((l) => l())
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function addProject(project: Project) {
   projects = [project, ...projects]
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(projects))
+    } catch {
+      // Ignore storage errors
+    }
+  }
   listeners.forEach((l) => l())
 }
 
 export function useProjects() {
+  useEffect(() => {
+    hydrateOnce()
+  }, [])
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
 }
 

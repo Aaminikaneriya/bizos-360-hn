@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { CheckCircle2, X } from 'lucide-react'
+import { usePersistentState } from '@/lib/use-persistent-state'
 import { KpiCard } from '@/components/dashboard/kpi-card'
 import type { Kpi } from '@/lib/dashboard-data'
 import { getManager, initialClients, TODAY, type Client } from '@/lib/crm-data'
@@ -66,7 +67,7 @@ function toCsv(clients: Client[]) {
 }
 
 export function CrmWorkspace() {
-  const [clients, setClients] = useState<Client[]>(initialClients)
+  const [clients, setClients] = usePersistentState<Client[]>('bizos_clients_v1', initialClients)
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Client | null>(null)

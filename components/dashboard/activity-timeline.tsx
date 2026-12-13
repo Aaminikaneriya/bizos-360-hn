@@ -17,7 +17,7 @@ export function ActivityTimeline({ className }: { className?: string }) {
       id="activity"
       title="Recent activity"
       description="Across clients, projects and team"
-      action={<PanelLink>View log</PanelLink>}
+      action={<PanelLink href="/reports">View log</PanelLink>}
       className={className}
       delay={560}
     >

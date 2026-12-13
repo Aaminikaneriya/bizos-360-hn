@@ -36,7 +36,7 @@ export function ProjectProgress({ className }: { className?: string }) {
       id="projects"
       title="Project progress"
       description={`${projects.length} priority projects · ${avg}% average completion`}
-      action={<PanelLink>All projects</PanelLink>}
+      action={<PanelLink href="/projects">All projects</PanelLink>}
       className={className}
       delay={400}
       bodyClassName="px-0 pb-2"

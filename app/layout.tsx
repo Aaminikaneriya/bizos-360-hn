@@ -7,9 +7,8 @@ const manrope = Manrope({ subsets: ['latin'], variable: '--font-manrope' })
 const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
 
 export const metadata: Metadata = {
-  title: 'Overview · BizOS 360',
+  title: 'BizOS 360 — Your Complete Business Operating System',
   description: 'BizOS 360 — Your Complete Business Operating System. Clients, projects, tasks, team, invoices and reports in one place.',
-  generator: 'v0.app',
   icons: {
     icon: [
       {

@@ -1,42 +1,35 @@
-
 'use client'
 
 import { usePathname } from 'next/navigation'
 import { useState } from 'react'
-import { primaryNav, Sidebar } from './sidebar'
+import { CommandSearch } from './command-search'
+import { primaryNav, settingsNav, Sidebar } from './sidebar'
 import { Topbar } from './topbar'
+
+const allNav = [...primaryNav, settingsNav]
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
 
-  const routeLabel =
-    primaryNav.find((item) =>
-      item.href === '/'
-        ? pathname === '/'
-        : pathname === item.href || pathname.startsWith(`${item.href}/`)
+  const active =
+    allNav.find((item) =>
+      item.href && (pathname === item.href || pathname.startsWith(`${item.href}/`)),
     )?.label ?? 'Overview'
 
-  const [selected, setSelected] = useState<{
-    path: string
-    label: string
-  } | null>(null)
-
-  const active =
-    selected?.path === pathname ? selected.label : routeLabel
-
   const [open, setOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
 
   return (
     <div className="flex min-h-dvh bg-background">
       <Sidebar
         active={active}
-        onNavigate={(label) => setSelected({ path: pathname, label })}
+        onNavigate={() => {}}
         open={open}
         onClose={() => setOpen(false)}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar title={active} onMenu={() => setOpen(true)} />
+        <Topbar title={active} onMenu={() => setOpen(true)} onOpenSearch={() => setSearchOpen(true)} />
 
         <main
           id="main"
@@ -47,6 +40,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </div>
         </main>
       </div>
+
+      <CommandSearch open={searchOpen} onOpenChange={setSearchOpen} />
     </div>
   )
 }

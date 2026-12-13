@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   createSeedTasks,
   currentMemberId,
@@ -53,6 +53,27 @@ export function TasksWorkspace() {
   const [today] = useState(() => new Date())
   const todayIso = toISODate(today)
   const [tasks, setTasks] = useState<Task[]>(() => createSeedTasks(today))
+  const [tasksHydrated, setTasksHydrated] = useState(false)
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem('bizos_tasks_v1')
+      if (raw) setTasks(JSON.parse(raw) as Task[])
+    } catch {
+      // Keep seed tasks
+    } finally {
+      setTasksHydrated(true)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!tasksHydrated) return
+    try {
+      window.localStorage.setItem('bizos_tasks_v1', JSON.stringify(tasks))
+    } catch {
+      // Ignore quota errors
+    }
+  }, [tasks, tasksHydrated])
   const [view, setView] = useState<TaskView>('list')
   const [query, setQuery] = useState('')
   const [filters, setFilters] = useState<TaskFilters>(emptyFilters)

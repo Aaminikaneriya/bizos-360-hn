@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { cn } from '@/lib/utils'
 
 type PanelProps = {
@@ -37,13 +38,13 @@ export function Panel({ title, description, action, children, className, bodyCla
   )
 }
 
-export function PanelLink({ children, href = '#' }: { children: React.ReactNode; href?: string }) {
+export function PanelLink({ children, href = '/overview' }: { children: React.ReactNode; href?: string }) {
   return (
-    <a
+    <Link
       href={href}
       className="inline-flex items-center rounded-md px-2 py-1 text-sm font-medium text-primary transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2"
     >
       {children}
-    </a>
+    </Link>
   )
 }

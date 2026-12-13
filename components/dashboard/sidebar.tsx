@@ -19,7 +19,8 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
-import { currentUser } from '@/lib/dashboard-data'
+import { getInitials, useDemoSession } from '@/lib/demo-session'
+import { getPlan } from '@/lib/plans-data'
 import { Logo } from './logo'
 
 export type NavItem = {
@@ -31,21 +32,22 @@ export type NavItem = {
 }
 
 export const primaryNav: NavItem[] = [
-  { label: 'Overview', icon: LayoutGrid, href: '/' },
-  { label: 'Smart Action Center', icon: Zap, badge: 4, highlight: true },
+  { label: 'Overview', icon: LayoutGrid, href: '/overview' },
+  { label: 'Smart Action Center', icon: Zap, href: '/actions', badge: 4, highlight: true },
   { label: 'Clients & CRM', icon: UsersRound, href: '/clients' },
   { label: 'Projects', icon: FolderKanban, href: '/projects' },
   { label: 'Tasks', icon: ListChecks, href: '/tasks', badge: 11 },
-  { label: 'Team', icon: Users },
-  { label: 'Invoices & Payments', icon: ReceiptText },
-  { label: 'Attendance & Leave', icon: CalendarCheck },
-  { label: 'Reports & Analytics', icon: BarChart3 },
-  { label: 'Announcements', icon: Megaphone },
+  { label: 'Team', icon: Users, href: '/team' },
+  { label: 'Invoices & Payments', icon: ReceiptText, href: '/invoices' },
+  { label: 'Attendance & Leave', icon: CalendarCheck, href: '/attendance' },
+  { label: 'Reports & Analytics', icon: BarChart3, href: '/reports' },
+  { label: 'Announcements', icon: Megaphone, href: '/announcements' },
 ]
 
-const settingsNav: NavItem = {
+export const settingsNav: NavItem = {
   label: 'Settings',
   icon: Settings,
+  href: '/settings',
 }
 
 type SidebarProps = {
@@ -127,6 +129,10 @@ export function Sidebar({
   open,
   onClose,
 }: SidebarProps) {
+  const session = useDemoSession()
+  const plan = getPlan(session.planId)
+  const workspaceInitials = getInitials(session.workspace)
+
   return (
     <>
       <div
@@ -148,7 +154,9 @@ export function Sidebar({
         )}
       >
         <div className="flex h-16 items-center justify-between px-5">
-          <Logo />
+          <Link href="/overview" onClick={onClose} className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2">
+            <Logo />
+          </Link>
 
           <button
             type="button"
@@ -161,20 +169,21 @@ export function Sidebar({
         </div>
 
         <div className="px-4 pt-2 pb-3">
-          <button
-            type="button"
+          <Link
+            href="/settings"
+            onClick={onClose}
             className="flex w-full items-center gap-3 rounded-xl border border-border px-3 py-2.5 text-left transition-colors hover:border-primary/30 hover:bg-secondary/50"
           >
             <span className="flex size-8 items-center justify-center rounded-lg bg-gold-soft text-xs font-bold text-gold-foreground">
-              OL
+              {workspaceInitials}
             </span>
 
             <span className="flex min-w-0 flex-col">
               <span className="truncate text-[13px] font-semibold text-foreground">
-                {currentUser.workspace}
+                {session.workspace}
               </span>
               <span className="text-[11px] text-muted-foreground">
-                Business plan · 42 seats
+                {plan.name} plan · {plan.seats}
               </span>
             </span>
 
@@ -182,7 +191,7 @@ export function Sidebar({
               className="ml-auto size-4 shrink-0 text-muted-foreground"
               aria-hidden="true"
             />
-          </button>
+          </Link>
         </div>
 
         <nav
@@ -221,15 +230,15 @@ export function Sidebar({
 
           <div className="mt-3 flex items-center gap-3 rounded-xl bg-muted px-3 py-3">
             <span className="flex size-9 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
-              {currentUser.initials}
+              {session.initials}
             </span>
 
             <span className="flex min-w-0 flex-col">
               <span className="truncate text-[13px] font-semibold text-foreground">
-                {currentUser.fullName}
+                {session.fullName}
               </span>
               <span className="truncate text-[11px] text-muted-foreground">
-                {currentUser.role}
+                {session.role}
               </span>
             </span>
           </div>

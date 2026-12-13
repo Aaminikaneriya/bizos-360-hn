@@ -23,7 +23,7 @@ export function InvoiceSummary({ className }: { className?: string }) {
       id="invoices"
       title="Invoice payments"
       description="Quarter to date"
-      action={<PanelLink>Open ledger</PanelLink>}
+      action={<PanelLink href="/invoices">Open ledger</PanelLink>}
       className={className}
       delay={480}
     >
