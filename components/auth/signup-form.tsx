@@ -67,7 +67,7 @@ export function SignupForm() {
     try {
       const res = await apiFetch<{
         user: { email: string }
-        emailDelivery: { sent: boolean; devMode: boolean; devOtp?: string }
+        emailDelivery: { sent: boolean; message: string }
       }>('/api/auth/signup', {
         method: 'POST',
         body: JSON.stringify({
@@ -80,9 +80,6 @@ export function SignupForm() {
       await refreshSession(true)
       setSuccess(true)
       const params = new URLSearchParams({ email: res.user.email })
-      if (res.emailDelivery.devMode && res.emailDelivery.devOtp) {
-        params.set('devOtp', res.emailDelivery.devOtp)
-      }
       router.push(`/verify-email?${params.toString()}`)
     } catch (err) {
       const msg = err instanceof ApiClientError ? err.message : 'Could not create workspace.'

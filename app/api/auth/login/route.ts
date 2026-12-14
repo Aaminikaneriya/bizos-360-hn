@@ -75,6 +75,7 @@ export async function POST(request: Request) {
         sub: user._id.toString(),
         workspaceId: workspace._id.toString(),
         rememberMe: parsed.rememberMe,
+        sessionVersion: user.sessionVersion ?? 0,
       },
       parsed.rememberMe,
     )
@@ -91,6 +92,7 @@ export async function POST(request: Request) {
         id: workspace._id.toString(),
         name: workspace.name,
         slug: workspace.slug,
+        onboardingCompleted: workspace.onboardingCompleted !== false,
       },
       membership: {
         id: membership._id.toString(),

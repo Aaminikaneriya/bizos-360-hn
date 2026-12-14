@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     const subscription = await SubscriptionModel.findOne({ workspaceId: workspace._id })
 
     const token = await signSessionToken(
-      { sub: ctx.user._id.toString(), workspaceId: workspace._id.toString(), rememberMe: true },
+      { sub: ctx.user._id.toString(), workspaceId: workspace._id.toString(), rememberMe: true, sessionVersion: ctx.user.sessionVersion ?? 0 },
       true,
     )
 

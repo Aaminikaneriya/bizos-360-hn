@@ -3,7 +3,7 @@ import { connectToDatabase } from '@/lib/db/mongoose'
 import { UserModel } from '@/lib/models/user'
 import { fail, handleApiError, ok } from '@/lib/server/api-response'
 import { generateOtpCode, hashSecretToken } from '@/lib/server/auth'
-import { sendOtpEmail } from '@/lib/server/email'
+import { assertEmailConfigured, sendOtpEmail } from '@/lib/server/email'
 import { checkRateLimit, getClientIp } from '@/lib/server/rate-limit'
 
 const forgotSchema = z.object({
@@ -20,6 +20,7 @@ export async function POST(request: Request) {
 
     const body = await request.json()
     const parsed = forgotSchema.parse(body)
+    assertEmailConfigured()
 
     await connectToDatabase()
 
@@ -28,9 +29,8 @@ export async function POST(request: Request) {
       return ok({
         submitted: true,
         emailDelivery: {
-          sent: false,
-          devMode: false,
-          message: 'If an account matches this email, a reset code has been issued.',
+          sent: true,
+          message: `If an account exists for ${parsed.email}, a 6-digit reset code has been sent.`,
         },
       })
     }

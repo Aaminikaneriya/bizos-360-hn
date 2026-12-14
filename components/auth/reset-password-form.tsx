@@ -23,9 +23,7 @@ export function ResetPasswordForm() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const paramEmail = params.get('email')
-    const devOtp = params.get('devOtp')
     if (paramEmail) setEmail(paramEmail)
-    if (devOtp) setOtp(devOtp)
   }, [])
 
   async function handleSubmit(e: React.FormEvent) {

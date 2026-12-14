@@ -21,7 +21,7 @@ const highlights = [
   },
 ]
 
-export function AuthNav({ active }: { active: 'login' | 'signup' | 'forgot' | 'reset' | 'verify' | 'pricing' }) {
+export function AuthNav({ active }: { active: 'login' | 'signup' | 'forgot' | 'reset' | 'verify' | 'pricing' | 'onboarding' }) {
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-card/85 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
@@ -84,7 +84,7 @@ export function AuthShell({
   active,
   children,
 }: {
-  active: 'login' | 'signup' | 'forgot' | 'reset' | 'verify'
+  active: 'login' | 'signup' | 'forgot' | 'reset' | 'verify' | 'onboarding'
   children: React.ReactNode
 }) {
   return (

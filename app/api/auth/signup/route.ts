@@ -14,7 +14,7 @@ import {
   makeInitials,
   signSessionToken,
 } from '@/lib/server/auth'
-import { sendOtpEmail } from '@/lib/server/email'
+import { assertEmailConfigured, sendOtpEmail } from '@/lib/server/email'
 import { checkRateLimit, getClientIp } from '@/lib/server/rate-limit'
 
 const signupSchema = z.object({
@@ -44,6 +44,7 @@ export async function POST(request: Request) {
 
     const body = await request.json()
     const parsed = signupSchema.parse(body)
+    assertEmailConfigured()
 
     await connectToDatabase()
 
@@ -81,6 +82,7 @@ export async function POST(request: Request) {
       ownerId: user._id,
       legalName: parsed.company,
       billingEmail: parsed.email,
+      onboardingCompleted: false,
     })
 
     user.activeWorkspaceId = workspace._id

@@ -28,8 +28,13 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       router.replace(`/login?redirect=${encodeURIComponent(pathname)}`)
     } else if (session.user && !session.user.emailVerified) {
       router.replace(`/verify-email?email=${encodeURIComponent(session.user.email)}`)
+    } else if (
+      session.workspace?.onboardingCompleted === false &&
+      (session.membership?.role === 'Owner' || session.membership?.role === 'Admin')
+    ) {
+      router.replace('/onboarding')
     }
-  }, [session.loading, session.authenticated, session.user, pathname, router])
+  }, [session.loading, session.authenticated, session.user, session.workspace, session.membership, pathname, router])
 
   return (
     <div className="flex min-h-dvh bg-background">

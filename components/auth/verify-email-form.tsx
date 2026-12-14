@@ -1,6 +1,6 @@
 'use client'
 
-import { ArrowRight, CheckCircle2, Info, Loader2, MailCheck } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Loader2, MailCheck } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
@@ -11,7 +11,6 @@ export function VerifyEmailForm() {
   const router = useRouter()
   const session = useSession()
   const [email, setEmail] = useState('')
-  const [devOtp, setDevOtp] = useState<string | null>(null)
   const [code, setCode] = useState('')
   const [loading, setLoading] = useState(false)
   const [resending, setResending] = useState(false)
@@ -22,9 +21,7 @@ export function VerifyEmailForm() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const pEmail = params.get('email')
-    const pOtp = params.get('devOtp')
     if (pEmail) setEmail(pEmail)
-    if (pOtp) setDevOtp(pOtp)
   }, [])
 
   const targetEmail = email || session.user?.email || ''
@@ -49,7 +46,7 @@ export function VerifyEmailForm() {
       })
       await refreshSession(true)
       setVerified(true)
-      router.push('/overview')
+      router.push('/onboarding')
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Verification failed.')
     } finally {
@@ -65,23 +62,17 @@ export function VerifyEmailForm() {
     try {
       const res = await apiFetch<{
         alreadyVerified?: boolean
-        emailDelivery?: { sent: boolean; devMode: boolean; devOtp?: string; message: string }
+        emailDelivery?: { sent: boolean; message: string }
       }>('/api/auth/resend-otp', {
         method: 'POST',
         body: JSON.stringify(targetEmail ? { email: targetEmail } : {}),
       })
       if (res.alreadyVerified) {
         await refreshSession(true)
-        router.push('/overview')
+        router.push('/onboarding')
         return
       }
-      if (res.emailDelivery?.devMode && res.emailDelivery.devOtp) {
-        setDevOtp(res.emailDelivery.devOtp)
-        setStatusMsg('Development mode active (RESEND_API_KEY not configured) — new OTP generated below.')
-      } else {
-        setDevOtp(null)
-        setStatusMsg(res.emailDelivery?.message || 'Verification code sent.')
-      }
+      setStatusMsg(res.emailDelivery?.message || 'A new verification code has been sent.')
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to resend code.')
     } finally {
@@ -104,25 +95,6 @@ export function VerifyEmailForm() {
           <span className="font-semibold text-foreground">{targetEmail || 'your account'}</span>.
         </p>
       </div>
-
-      {devOtp ? (
-        <div className="mt-5 flex items-start justify-between gap-3 rounded-xl border border-gold/40 bg-gold-soft/60 px-3.5 py-3 text-xs">
-          <div className="flex items-start gap-2 text-gold-foreground">
-            <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <div>
-              <p className="font-semibold">Development OTP Mode (Resend not configured)</p>
-              <p className="mt-0.5">No external email was sent. Use test OTP: <span className="font-mono font-bold text-foreground">{devOtp}</span></p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setCode(devOtp)}
-            className="shrink-0 rounded-md bg-card px-2 py-1 font-mono text-[11px] font-semibold text-foreground hover:bg-muted"
-          >
-            Fill
-          </button>
-        </div>
-      ) : null}
 
       {statusMsg ? (
         <p role="status" className="mt-4 rounded-xl border border-primary/20 bg-secondary px-3.5 py-2 text-xs font-medium text-primary">

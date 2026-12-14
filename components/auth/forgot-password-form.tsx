@@ -1,6 +1,6 @@
 'use client'
 
-import { ArrowLeft, ArrowRight, Info, Loader2, MailCheck } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Loader2, MailCheck } from 'lucide-react'
 import Link from 'next/link'
 import { useState } from 'react'
 import { apiFetch, ApiClientError } from '@/lib/client/api'
@@ -15,7 +15,7 @@ export function ForgotPasswordForm() {
   const [email, setEmail] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [deliveryInfo, setDeliveryInfo] = useState<{ devMode: boolean; devOtp?: string; message: string } | null>(null)
+  const [deliveryInfo, setDeliveryInfo] = useState<{ message: string } | null>(null)
 
   async function handleRequest(e: React.FormEvent) {
     e.preventDefault()
@@ -27,7 +27,7 @@ export function ForgotPasswordForm() {
     setLoading(true)
     try {
       const res = await apiFetch<{
-        emailDelivery: { sent: boolean; devMode: boolean; devOtp?: string; message: string }
+        emailDelivery: { sent: boolean; message: string }
       }>('/api/auth/forgot-password', {
         method: 'POST',
         body: JSON.stringify({ email: email.trim().toLowerCase() }),
@@ -42,9 +42,6 @@ export function ForgotPasswordForm() {
   }
 
   const resetParams = new URLSearchParams({ email: email.trim().toLowerCase() })
-  if (deliveryInfo?.devMode && deliveryInfo.devOtp) {
-    resetParams.set('devOtp', deliveryInfo.devOtp)
-  }
 
   return (
     <div className="reveal rounded-3xl border border-border bg-card p-6 shadow-(--shadow-card) sm:p-8">
@@ -107,18 +104,6 @@ export function ForgotPasswordForm() {
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">Check your email</h1>
             <p className="text-sm leading-relaxed text-muted-foreground">{deliveryInfo?.message}</p>
           </div>
-
-          {deliveryInfo?.devMode && deliveryInfo.devOtp ? (
-            <div className="flex items-start gap-2 rounded-xl border border-gold/40 bg-gold-soft/60 px-3.5 py-3 text-xs text-gold-foreground">
-              <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <div>
-                <p className="font-semibold">Development OTP Mode (RESEND_API_KEY not configured)</p>
-                <p className="mt-0.5">
-                  No real email was sent. Reset OTP: <span className="font-mono font-bold text-foreground">{deliveryInfo.devOtp}</span>
-                </p>
-              </div>
-            </div>
-          ) : null}
 
           <Link
             href={`/reset-password?${resetParams.toString()}`}

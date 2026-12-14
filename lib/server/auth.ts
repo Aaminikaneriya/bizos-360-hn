@@ -16,15 +16,16 @@ export type SessionPayload = {
   sub: string
   workspaceId: string
   rememberMe?: boolean
+  sessionVersion?: number
 }
 
 function getJwtSecretBytes() {
-  const secret = process.env.JWT_SECRET
-  if (!secret) {
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('JWT_SECRET environment variable must be set in production.')
-    }
-    return new TextEncoder().encode('bizos360_local_dev_fallback_secret_change_me')
+  const secret = process.env.JWT_SECRET?.trim()
+  if (!secret || secret.length < 32) {
+    throw new ApiError(
+      'Session signing is not configured. Set JWT_SECRET (at least 32 characters) in the project environment variables.',
+      503,
+    )
   }
   return new TextEncoder().encode(secret)
 }
@@ -57,7 +58,7 @@ export function makeInitials(name: string) {
 }
 
 export async function signSessionToken(payload: SessionPayload, rememberMe = true) {
-  return new SignJWT({ workspaceId: payload.workspaceId, rememberMe })
+  return new SignJWT({ workspaceId: payload.workspaceId, rememberMe, sv: payload.sessionVersion ?? 0 })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(payload.sub)
     .setIssuedAt()
@@ -73,6 +74,7 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
       sub: payload.sub,
       workspaceId: payload.workspaceId,
       rememberMe: Boolean(payload.rememberMe),
+      sessionVersion: typeof payload.sv === 'number' ? payload.sv : 0,
     }
   } catch {
     return null
@@ -99,6 +101,11 @@ export function clearSessionCookie(res: NextResponse) {
   })
 }
 
+export async function revokeUserSessions(userId: string | { toString(): string }) {
+  await connectToDatabase()
+  await UserModel.updateOne({ _id: userId.toString() }, { $inc: { sessionVersion: 1 } })
+}
+
 export type AuthContext = {
   user: UserDoc
   workspace: WorkspaceDoc
@@ -118,6 +125,7 @@ export async function getOptionalAuthContext(): Promise<AuthContext | null> {
 
   const user = (await UserModel.findById(payload.sub)) as UserDoc | null
   if (!user) return null
+  if ((user.sessionVersion ?? 0) !== (payload.sessionVersion ?? 0)) return null
 
   const workspaceId = user.activeWorkspaceId?.toString() || payload.workspaceId
   const membership = (await MembershipModel.findOne({

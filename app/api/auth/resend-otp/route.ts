@@ -3,7 +3,7 @@ import { connectToDatabase } from '@/lib/db/mongoose'
 import { UserModel } from '@/lib/models/user'
 import { ApiError, fail, handleApiError, ok } from '@/lib/server/api-response'
 import { generateOtpCode, getOptionalAuthContext, hashSecretToken } from '@/lib/server/auth'
-import { sendOtpEmail } from '@/lib/server/email'
+import { assertEmailConfigured, sendOtpEmail } from '@/lib/server/email'
 import { checkRateLimit, getClientIp } from '@/lib/server/rate-limit'
 
 const resendSchema = z.object({
@@ -20,6 +20,7 @@ export async function POST(request: Request) {
 
     const body = await request.json().catch(() => ({}))
     const parsed = resendSchema.parse(body)
+    assertEmailConfigured()
 
     await connectToDatabase()
 

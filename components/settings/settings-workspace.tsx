@@ -19,7 +19,8 @@ import { useState } from 'react'
 import { ToastBanner, useToast } from '@/components/shared/toast-banner'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { signOutDemoSession, updateDemoSession, useDemoSession } from '@/lib/demo-session'
+import { logoutSession, useSession } from '@/lib/client/session'
+import { updateDemoSession, useDemoSession } from '@/lib/demo-session'
 import { getPlan } from '@/lib/plans-data'
 import { usePersistentState } from '@/lib/use-persistent-state'
 import { cn } from '@/lib/utils'
@@ -50,6 +51,7 @@ const roleMatrix = [
 export function SettingsWorkspace() {
   const router = useRouter()
   const session = useDemoSession()
+  const authSession = useSession()
   const activePlan = getPlan(session.planId)
   const [tab, setTab] = useState<SettingsTab>('workspace')
   const { message, notify, dismiss } = useToast()
@@ -751,15 +753,16 @@ export function SettingsWorkspace() {
 
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/5 p-4">
                 <div>
-                  <p className="text-sm font-semibold text-foreground">Active Demo Session</p>
+                  <p className="text-sm font-semibold text-foreground">Active Session</p>
                   <p className="text-xs text-muted-foreground">
-                    Signed in as {session.email} · Verification: {session.verified ? 'Verified' : 'Pending'}
+                    Signed in as {authSession.user?.email ?? '—'} · Verification:{' '}
+                    {authSession.user?.emailVerified ? 'Verified' : 'Pending'}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    signOutDemoSession()
+                  onClick={async () => {
+                    await logoutSession()
                     router.push('/login?signedOut=1')
                   }}
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-destructive/30 bg-card px-3.5 text-xs font-semibold text-destructive hover:bg-destructive/10"

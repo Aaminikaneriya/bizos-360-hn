@@ -43,6 +43,7 @@ export async function POST(request: Request) {
     user.otpExpiresAt = undefined
     user.otpPurpose = undefined
     user.emailVerified = true
+    user.sessionVersion = (user.sessionVersion ?? 0) + 1
     await user.save()
 
     if (user.activeWorkspaceId) {

@@ -1,7 +1,11 @@
 import mongoose from 'mongoose'
+import { ApiError } from '@/lib/server/api-response'
 
 function getMongoUri() {
-  const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/bizos360'
+  const uri = process.env.MONGODB_URI?.trim()
+  if (!uri) {
+    throw new ApiError('Database is not configured. Set MONGODB_URI in the project environment variables.', 503)
+  }
   return uri
 }
 
