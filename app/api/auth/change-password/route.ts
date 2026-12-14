@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { UserModel } from '@/lib/models/user'
 import { logActivity } from '@/lib/server/activity'
 import { ApiError, handleApiError, ok } from '@/lib/server/api-response'
-import { hashPassword, requireAuth, verifyPassword } from '@/lib/server/auth'
+import { attachSessionCookie, hashPassword, requireAuth, signSessionToken, verifyPassword } from '@/lib/server/auth'
 
 const changeSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required.'),
@@ -22,6 +22,7 @@ export async function POST(request: Request) {
     if (!matches) throw new ApiError('Current password is incorrect.', 400)
 
     user.passwordHash = await hashPassword(parsed.newPassword)
+    user.sessionVersion = (user.sessionVersion ?? 0) + 1
     await user.save()
 
     await logActivity({
@@ -34,7 +35,18 @@ export async function POST(request: Request) {
       type: 'security',
     })
 
-    return ok({ updated: true })
+    const token = await signSessionToken(
+      {
+        sub: user._id.toString(),
+        workspaceId: ctx.workspace._id.toString(),
+        rememberMe: true,
+        sessionVersion: user.sessionVersion,
+      },
+      true,
+    )
+    const response = ok({ updated: true })
+    attachSessionCookie(response, token, true)
+    return response
   } catch (err) {
     return handleApiError(err)
   }

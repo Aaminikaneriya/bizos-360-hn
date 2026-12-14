@@ -75,6 +75,7 @@ export async function POST(request: Request) {
         sub: user._id.toString(),
         workspaceId: workspace._id.toString(),
         rememberMe: parsed.rememberMe,
+        sessionVersion: user.sessionVersion ?? 0,
       },
       parsed.rememberMe,
     )

@@ -17,6 +17,7 @@ const UserSchema = new Schema(
     resetTokenHash: { type: String, select: false },
     resetTokenExpiresAt: { type: Date, select: false },
     twoFactorEnabled: { type: Boolean, default: false },
+    sessionVersion: { type: Number, default: 0 },
     activeWorkspaceId: { type: Schema.Types.ObjectId, ref: 'Workspace' },
     lastLoginAt: { type: Date },
   },
