@@ -1,40 +1,92 @@
 'use client'
 
-import { ArrowRight, CheckCircle2, Loader2, MailCheck, Sparkles } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Info, Loader2, MailCheck } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
-import { updateDemoSession, useDemoSession } from '@/lib/demo-session'
-
-const DEMO_CODE = '482910'
+import { useEffect, useState } from 'react'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
+import { refreshSession, useSession } from '@/lib/client/session'
 
 export function VerifyEmailForm() {
   const router = useRouter()
-  const session = useDemoSession()
+  const session = useSession()
+  const [email, setEmail] = useState('')
+  const [devOtp, setDevOtp] = useState<string | null>(null)
   const [code, setCode] = useState('')
   const [loading, setLoading] = useState(false)
-  const [resent, setResent] = useState(false)
+  const [resending, setResending] = useState(false)
+  const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [verified, setVerified] = useState(false)
   const [error, setError] = useState('')
 
-  function handleVerify(e: React.FormEvent) {
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const pEmail = params.get('email')
+    const pOtp = params.get('devOtp')
+    if (pEmail) setEmail(pEmail)
+    if (pOtp) setDevOtp(pOtp)
+  }, [])
+
+  const targetEmail = email || session.user?.email || ''
+
+  async function handleVerify(e: React.FormEvent) {
     e.preventDefault()
     if (loading || verified) return
     const cleaned = code.replace(/\D/g, '')
     if (cleaned.length !== 6) {
-      setError('Enter the 6-digit demo verification code.')
+      setError('Enter the 6-digit verification code.')
       return
     }
     setError('')
     setLoading(true)
-    window.setTimeout(() => {
-      updateDemoSession({ verified: true, signedIn: true })
-      setLoading(false)
+    try {
+      await apiFetch('/api/auth/verify-otp', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(targetEmail ? { email: targetEmail } : {}),
+          otp: cleaned,
+        }),
+      })
+      await refreshSession(true)
       setVerified(true)
-      window.setTimeout(() => {
+      router.push('/overview')
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Verification failed.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function handleResend() {
+    if (resending) return
+    setResending(true)
+    setError('')
+    setStatusMsg(null)
+    try {
+      const res = await apiFetch<{
+        alreadyVerified?: boolean
+        emailDelivery?: { sent: boolean; devMode: boolean; devOtp?: string; message: string }
+      }>('/api/auth/resend-otp', {
+        method: 'POST',
+        body: JSON.stringify(targetEmail ? { email: targetEmail } : {}),
+      })
+      if (res.alreadyVerified) {
+        await refreshSession(true)
         router.push('/overview')
-      }, 650)
-    }, 600)
+        return
+      }
+      if (res.emailDelivery?.devMode && res.emailDelivery.devOtp) {
+        setDevOtp(res.emailDelivery.devOtp)
+        setStatusMsg('Development mode active (RESEND_API_KEY not configured) — new OTP generated below.')
+      } else {
+        setDevOtp(null)
+        setStatusMsg(res.emailDelivery?.message || 'Verification code sent.')
+      }
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to resend code.')
+    } finally {
+      setResending(false)
+    }
   }
 
   return (
@@ -44,33 +96,37 @@ export function VerifyEmailForm() {
           <MailCheck className="size-6" strokeWidth={1.75} aria-hidden="true" />
         </span>
         <p className="font-mono text-[11px] font-medium tracking-[0.14em] text-gold-foreground uppercase">
-          Email Verification (Demo)
+          Email Verification
         </p>
         <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">Verify your work email</h1>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          In a live environment, a 6-digit code would be emailed to{' '}
-          <span className="font-semibold text-foreground">{session.email}</span>. Use the demo code below to confirm your workspace.
+          Enter the 6-digit OTP issued for{' '}
+          <span className="font-semibold text-foreground">{targetEmail || 'your account'}</span>.
         </p>
       </div>
 
-      <button
-        type="button"
-        onClick={() => {
-          setCode(DEMO_CODE)
-          setError('')
-        }}
-        className="mt-5 flex w-full items-center justify-between gap-3 rounded-xl border border-gold/40 bg-gold-soft/55 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-gold-soft"
-      >
-        <span className="flex items-center gap-2 font-medium text-gold-foreground">
-          <Sparkles className="size-4 shrink-0" aria-hidden="true" />
-          Auto-fill demo verification code ({DEMO_CODE})
-        </span>
-        <span className="font-mono font-semibold text-foreground">Fill →</span>
-      </button>
+      {devOtp ? (
+        <div className="mt-5 flex items-start justify-between gap-3 rounded-xl border border-gold/40 bg-gold-soft/60 px-3.5 py-3 text-xs">
+          <div className="flex items-start gap-2 text-gold-foreground">
+            <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <div>
+              <p className="font-semibold">Development OTP Mode (Resend not configured)</p>
+              <p className="mt-0.5">No external email was sent. Use test OTP: <span className="font-mono font-bold text-foreground">{devOtp}</span></p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCode(devOtp)}
+            className="shrink-0 rounded-md bg-card px-2 py-1 font-mono text-[11px] font-semibold text-foreground hover:bg-muted"
+          >
+            Fill
+          </button>
+        </div>
+      ) : null}
 
-      {resent ? (
+      {statusMsg ? (
         <p role="status" className="mt-4 rounded-xl border border-primary/20 bg-secondary px-3.5 py-2 text-xs font-medium text-primary">
-          Demo verification code refreshed ({DEMO_CODE}).
+          {statusMsg}
         </p>
       ) : null}
 
@@ -80,7 +136,7 @@ export function VerifyEmailForm() {
           className="mt-4 flex items-center gap-2 rounded-xl border border-primary/25 bg-secondary px-3.5 py-2.5 text-xs font-semibold text-primary"
         >
           <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-          Email verified! Entering {session.workspace}…
+          Email verified! Entering your workspace…
         </div>
       ) : null}
 
@@ -98,7 +154,7 @@ export function VerifyEmailForm() {
               setCode(e.target.value.replace(/\D/g, '').slice(0, 6))
               if (error) setError('')
             }}
-            placeholder="482910"
+            placeholder="000000"
             aria-invalid={Boolean(error)}
             className="h-12 w-full rounded-xl border border-border bg-background px-4 text-center font-mono text-xl font-semibold tracking-[0.35em] text-foreground transition-all placeholder:text-muted-foreground/50 focus:border-primary/40 focus:bg-card focus:ring-4 focus:ring-secondary focus:outline-none"
           />
@@ -125,19 +181,20 @@ export function VerifyEmailForm() {
 
         <button
           type="button"
-          onClick={() => setResent(true)}
-          className="inline-flex h-10 w-full items-center justify-center rounded-xl border border-border bg-card px-4 text-xs font-semibold text-foreground hover:bg-muted"
+          disabled={resending}
+          onClick={handleResend}
+          className="inline-flex h-10 w-full items-center justify-center rounded-xl border border-border bg-card px-4 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-60"
         >
-          Resend demo code
+          {resending ? 'Sending new code…' : 'Resend verification code'}
         </button>
       </form>
 
       <div className="mt-6 flex items-center justify-between border-t border-border pt-5 text-xs text-muted-foreground">
         <Link href="/signup" className="hover:text-foreground">
-          ← Change email
+          ← Back to Sign up
         </Link>
-        <Link href="/overview" className="font-medium text-primary hover:underline">
-          Skip to demo dashboard
+        <Link href="/login" className="font-medium text-primary hover:underline">
+          Sign in instead
         </Link>
       </div>
     </div>

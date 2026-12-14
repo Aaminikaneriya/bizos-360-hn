@@ -1,28 +1,41 @@
 'use client'
 
-import { ArrowRight, CheckCircle2, Settings, Sparkles } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Clock3, Settings, Sparkles } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { AuthNav } from '@/components/auth/auth-shell'
-import { useDemoSession } from '@/lib/demo-session'
+import { apiFetch } from '@/lib/client/api'
+import { refreshSession, useSession } from '@/lib/client/session'
 import { getPlan, type BillingCycle, type PlanId } from '@/lib/plans-data'
 
+type BillingStatusPayload = {
+  subscription: {
+    planId: PlanId
+    billingCycle: BillingCycle
+    status: string
+    seatLimit: number
+  }
+}
+
 export function CheckoutSuccessView() {
-  const session = useDemoSession()
-  const [planId, setPlanId] = useState<PlanId>(session.planId)
-  const [billing, setBilling] = useState<BillingCycle>(session.billingCycle)
-  const [refCode] = useState('SUB-DEMO-2026-841')
+  const session = useSession()
+  const [sub, setSub] = useState<BillingStatusPayload['subscription'] | null>(null)
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    const p = params.get('plan') as PlanId | null
-    const b = params.get('billing') as BillingCycle | null
-    if (p) setPlanId(p)
-    if (b === 'monthly' || b === 'yearly') setBilling(b)
+    apiFetch<BillingStatusPayload>('/api/billing/status')
+      .then((res) => {
+        setSub(res.subscription)
+        void refreshSession(true)
+      })
+      .catch(() => null)
   }, [])
 
-  const plan = getPlan(planId)
-  const rate = billing === 'yearly' ? plan.yearlyUsd : plan.monthlyUsd
+  const effectivePlanId = sub?.planId || session.subscription?.planId || 'free'
+  const effectiveBilling = sub?.billingCycle || session.subscription?.billingCycle || 'monthly'
+  const effectiveStatus = sub?.status || session.subscription?.status || 'active'
+  const plan = getPlan(effectivePlanId)
+  const rate = effectiveBilling === 'yearly' ? plan.yearlyUsd : plan.monthlyUsd
+  const isConfirmed = effectiveStatus === 'active' || effectiveStatus === 'trialing'
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">
@@ -32,21 +45,31 @@ export function CheckoutSuccessView() {
         <div className="reveal flex w-full flex-col gap-6 rounded-3xl border border-border bg-card p-7 shadow-(--shadow-lift) sm:p-10">
           <div className="flex items-center justify-between gap-4">
             <span className="flex size-14 items-center justify-center rounded-2xl bg-secondary text-primary">
-              <CheckCircle2 className="size-8" strokeWidth={1.75} aria-hidden="true" />
+              {isConfirmed ? (
+                <CheckCircle2 className="size-8" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Clock3 className="size-8" strokeWidth={1.75} aria-hidden="true" />
+              )}
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-gold-soft px-3 py-1 font-mono text-[11px] font-semibold text-gold-foreground">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-gold-soft px-3 py-1 font-mono text-[11px] font-semibold text-gold-foreground capitalize">
               <Sparkles className="size-3.5" aria-hidden="true" />
-              Demo Subscription Active
+              Status: {effectiveStatus}
             </span>
           </div>
 
           <div className="flex flex-col gap-2">
             <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-              Welcome to BizOS 360 {plan.name}
+              {isConfirmed ? `BizOS 360 ${plan.name} is active` : 'Awaiting Stripe webhook confirmation'}
             </h1>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Your workspace <span className="font-semibold text-foreground">{session.workspace}</span> is now running on the{' '}
-              <span className="font-semibold text-primary">{plan.name}</span> plan ({billing} billing, demo mode).
+              {isConfirmed ? (
+                <>
+                  Workspace <span className="font-semibold text-foreground">{session.workspace?.name || 'your workspace'}</span> is active on the{' '}
+                  <span className="font-semibold text-primary">{plan.name}</span> plan ({effectiveBilling}).
+                </>
+              ) : (
+                'Stripe payment confirmation is pending from /api/billing/webhook before upgrading plan limits.'
+              )}
             </p>
           </div>
 
@@ -62,8 +85,8 @@ export function CheckoutSuccessView() {
               <dd className="mt-0.5 font-mono font-semibold text-primary tabular-nums">${rate} USD/mo</dd>
             </div>
             <div className="col-span-2 sm:col-span-1">
-              <dt className="text-xs text-muted-foreground">Demo Reference</dt>
-              <dd className="mt-0.5 font-mono text-xs font-semibold text-foreground">{refCode}</dd>
+              <dt className="text-xs text-muted-foreground">Status</dt>
+              <dd className="mt-0.5 font-mono text-xs font-semibold text-foreground capitalize">{effectiveStatus}</dd>
             </div>
           </dl>
 

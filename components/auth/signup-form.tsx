@@ -1,12 +1,12 @@
 'use client'
 
-import { ArrowRight, CheckCircle2, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { AlertCircle, ArrowRight, CheckCircle2, Eye, EyeOff, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
-import { updateDemoSession } from '@/lib/demo-session'
-import type { BillingCycle, PlanId } from '@/lib/plans-data'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
+import { refreshSession } from '@/lib/client/session'
 import { cn } from '@/lib/utils'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -33,22 +33,19 @@ export function SignupForm() {
   const [agreed, setAgreed] = useState(true)
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
-  const [selectedPlan, setSelectedPlan] = useState<{ planId: PlanId; billing: BillingCycle } | null>(null)
-  const [errors, setErrors] = useState<{ name?: string; company?: string; email?: string; password?: string; agreed?: string }>({})
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    const plan = params.get('plan') as PlanId | null
-    const billing = (params.get('billing') as BillingCycle | null) ?? 'yearly'
-    if (plan && ['free', 'starter', 'professional', 'business'].includes(plan)) {
-      setSelectedPlan({ planId: plan, billing })
-    }
-  }, [])
+  const [errors, setErrors] = useState<{
+    name?: string
+    company?: string
+    email?: string
+    password?: string
+    agreed?: string
+    form?: string
+  }>({})
 
   const score = passwordScore(password)
   const strengthLabel = score <= 1 ? 'Weak' : score === 2 ? 'Fair' : score === 3 ? 'Good' : 'Strong'
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (loading || success) return
 
@@ -66,39 +63,54 @@ export function SignupForm() {
 
     setErrors({})
     setLoading(true)
-    window.setTimeout(() => {
-      updateDemoSession({
-        signedIn: true,
-        fullName: name.trim(),
-        workspace: company.trim(),
-        email: email.trim().toLowerCase(),
-        verified: false,
-        ...(selectedPlan ? { planId: selectedPlan.planId, billingCycle: selectedPlan.billing } : {}),
+
+    try {
+      const res = await apiFetch<{
+        user: { email: string }
+        emailDelivery: { sent: boolean; devMode: boolean; devOtp?: string }
+      }>('/api/auth/signup', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: name.trim(),
+          company: company.trim(),
+          email: email.trim().toLowerCase(),
+          password,
+        }),
       })
-      setLoading(false)
+      await refreshSession(true)
       setSuccess(true)
-      window.setTimeout(() => {
-        router.push('/verify-email')
-      }, 600)
-    }, 700)
+      const params = new URLSearchParams({ email: res.user.email })
+      if (res.emailDelivery.devMode && res.emailDelivery.devOtp) {
+        params.set('devOtp', res.emailDelivery.devOtp)
+      }
+      router.push(`/verify-email?${params.toString()}`)
+    } catch (err) {
+      const msg = err instanceof ApiClientError ? err.message : 'Could not create workspace.'
+      setErrors({ form: msg })
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
     <div className="reveal rounded-3xl border border-border bg-card p-6 shadow-(--shadow-card) sm:p-8">
       <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-mono text-[11px] font-medium tracking-[0.14em] text-gold-foreground uppercase">14-Day Free Trial</p>
-          {selectedPlan ? (
-            <span className="rounded-full bg-secondary px-2.5 py-0.5 font-mono text-[11px] font-semibold text-primary capitalize">
-              {selectedPlan.planId} · {selectedPlan.billing}
-            </span>
-          ) : null}
-        </div>
+        <p className="font-mono text-[11px] font-medium tracking-[0.14em] text-gold-foreground uppercase">Workspace Onboarding</p>
         <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">Create your workspace</h1>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Launch BizOS 360 for your team in under a minute. No credit card required.
+          Provision your isolated company workspace with real MongoDB persistence and OTP verification.
         </p>
       </div>
+
+      {errors.form ? (
+        <div
+          role="alert"
+          className="mt-4 flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive"
+        >
+          <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+          {errors.form}
+        </div>
+      ) : null}
 
       {success ? (
         <div
@@ -260,7 +272,7 @@ export function SignupForm() {
         </p>
         <p>
           <Link href="/pricing" className="hover:text-foreground">
-            Compare Starter, Professional, Business &amp; Enterprise plans →
+            Compare Free, Starter, Professional &amp; Business plans →
           </Link>
         </p>
       </div>

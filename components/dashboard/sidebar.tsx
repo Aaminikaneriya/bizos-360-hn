@@ -1,9 +1,9 @@
-
 'use client'
 
 import {
   BarChart3,
   CalendarCheck,
+  Check,
   ChevronsUpDown,
   FolderKanban,
   LayoutGrid,
@@ -18,9 +18,21 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import Link from 'next/link'
-import { cn } from '@/lib/utils'
-import { getInitials, useDemoSession } from '@/lib/demo-session'
+import { useRouter } from 'next/navigation'
+import { useEffect, useState } from 'react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { apiFetch } from '@/lib/client/api'
+import { refreshSession, useSession } from '@/lib/client/session'
 import { getPlan } from '@/lib/plans-data'
+import { cn } from '@/lib/utils'
 import { Logo } from './logo'
 
 export type NavItem = {
@@ -33,10 +45,10 @@ export type NavItem = {
 
 export const primaryNav: NavItem[] = [
   { label: 'Overview', icon: LayoutGrid, href: '/overview' },
-  { label: 'Smart Action Center', icon: Zap, href: '/actions', badge: 4, highlight: true },
+  { label: 'Smart Action Center', icon: Zap, href: '/actions', highlight: true },
   { label: 'Clients & CRM', icon: UsersRound, href: '/clients' },
   { label: 'Projects', icon: FolderKanban, href: '/projects' },
-  { label: 'Tasks', icon: ListChecks, href: '/tasks', badge: 11 },
+  { label: 'Tasks', icon: ListChecks, href: '/tasks' },
   { label: 'Team', icon: Users, href: '/team' },
   { label: 'Invoices & Payments', icon: ReceiptText, href: '/invoices' },
   { label: 'Attendance & Leave', icon: CalendarCheck, href: '/attendance' },
@@ -129,9 +141,35 @@ export function Sidebar({
   open,
   onClose,
 }: SidebarProps) {
-  const session = useDemoSession()
-  const plan = getPlan(session.planId)
-  const workspaceInitials = getInitials(session.workspace)
+  const router = useRouter()
+  const session = useSession()
+  const [badges, setBadges] = useState<{ actions: number; tasks: number }>({ actions: 0, tasks: 0 })
+
+  useEffect(() => {
+    if (!session.authenticated) return
+    apiFetch<{ counts: { openActions: number; openTasks: number } }>('/api/overview')
+      .then((res) => setBadges({ actions: res.counts.openActions, tasks: res.counts.openTasks }))
+      .catch(() => null)
+  }, [session.authenticated, session.workspace?.id])
+
+  const plan = getPlan(session.subscription?.planId)
+  const workspaceName = session.workspace?.name || 'Workspace'
+  const workspaceInitials = workspaceName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('') || 'WS'
+
+  async function switchWorkspace(workspaceId: string) {
+    if (workspaceId === session.workspace?.id) return
+    await apiFetch('/api/workspaces/switch', {
+      method: 'POST',
+      body: JSON.stringify({ workspaceId }),
+    })
+    await refreshSession(true)
+    router.refresh()
+  }
 
   return (
     <>
@@ -169,52 +207,65 @@ export function Sidebar({
         </div>
 
         <div className="px-4 pt-2 pb-3">
-          <Link
-            href="/settings"
-            onClick={onClose}
-            className="flex w-full items-center gap-3 rounded-xl border border-border px-3 py-2.5 text-left transition-colors hover:border-primary/30 hover:bg-secondary/50"
-          >
-            <span className="flex size-8 items-center justify-center rounded-lg bg-gold-soft text-xs font-bold text-gold-foreground">
-              {workspaceInitials}
-            </span>
-
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate text-[13px] font-semibold text-foreground">
-                {session.workspace}
+          <DropdownMenu>
+            <DropdownMenuTrigger className="flex w-full items-center gap-3 rounded-xl border border-border px-3 py-2.5 text-left transition-colors hover:border-primary/30 hover:bg-secondary/50">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-gold-soft text-xs font-bold text-gold-foreground">
+                {workspaceInitials}
               </span>
-              <span className="text-[11px] text-muted-foreground">
-                {plan.name} plan · {plan.seats}
-              </span>
-            </span>
 
-            <ChevronsUpDown
-              className="ml-auto size-4 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-          </Link>
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-[13px] font-semibold text-foreground">{workspaceName}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {plan.name} plan · {plan.seats}
+                </span>
+              </span>
+
+              <ChevronsUpDown className="ml-auto size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-60 rounded-xl p-1.5">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="text-xs text-muted-foreground">Workspaces</DropdownMenuLabel>
+                {(session.workspaces.length ? session.workspaces : [{ id: session.workspace?.id || '1', name: workspaceName, slug: '' }]).map((ws) => (
+                  <DropdownMenuItem key={ws.id} onClick={() => switchWorkspace(ws.id)}>
+                    <span className="flex-1 truncate">{ws.name}</span>
+                    {ws.id === session.workspace?.id ? <Check className="size-3.5 text-primary" aria-hidden="true" /> : null}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem render={<Link href="/settings" onClick={onClose} />}>
+                Workspace Settings
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
-        <nav
-          aria-label="Main navigation"
-          className="scrollbar-thin flex-1 overflow-y-auto px-4 pb-4"
-        >
+        <nav aria-label="Main navigation" className="scrollbar-thin flex-1 overflow-y-auto px-4 pb-4">
           <p className="px-3 pt-3 pb-2 font-mono text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
             Workspace
           </p>
 
           <ul className="flex flex-col gap-0.5">
-            {primaryNav.map((item) => (
-              <li key={item.label}>
-                <NavButton
-                  item={item}
-                  active={active === item.label}
-                  onClick={() => {
-                    onNavigate(item.label)
-                    onClose()
-                  }}
-                />
-              </li>
-            ))}
+            {primaryNav.map((item) => {
+              const badge =
+                item.href === '/actions'
+                  ? badges.actions || undefined
+                  : item.href === '/tasks'
+                    ? badges.tasks || undefined
+                    : undefined
+              return (
+                <li key={item.label}>
+                  <NavButton
+                    item={{ ...item, badge }}
+                    active={active === item.label}
+                    onClick={() => {
+                      onNavigate(item.label)
+                      onClose()
+                    }}
+                  />
+                </li>
+              )
+            })}
           </ul>
         </nav>
 
@@ -229,16 +280,14 @@ export function Sidebar({
           />
 
           <div className="mt-3 flex items-center gap-3 rounded-xl bg-muted px-3 py-3">
-            <span className="flex size-9 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
-              {session.initials}
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
+              {session.user?.initials || 'AO'}
             </span>
 
             <span className="flex min-w-0 flex-col">
-              <span className="truncate text-[13px] font-semibold text-foreground">
-                {session.fullName}
-              </span>
+              <span className="truncate text-[13px] font-semibold text-foreground">{session.user?.name || 'Workspace User'}</span>
               <span className="truncate text-[11px] text-muted-foreground">
-                {session.role}
+                {session.membership?.role || 'Member'} · {session.membership?.jobTitle || 'Team'}
               </span>
             </span>
           </div>

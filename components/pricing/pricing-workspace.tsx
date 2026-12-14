@@ -4,13 +4,13 @@ import { ArrowRight, Check, Minus, ShieldCheck, Sparkles } from 'lucide-react'
 import Link from 'next/link'
 import { useState } from 'react'
 import { AuthNav } from '@/components/auth/auth-shell'
-import { useDemoSession } from '@/lib/demo-session'
+import { useSession } from '@/lib/client/session'
 import { comparisonRows, plans, type BillingCycle } from '@/lib/plans-data'
 import { cn } from '@/lib/utils'
 
 export function PricingWorkspace() {
-  const session = useDemoSession()
-  const [cycle, setCycle] = useState<BillingCycle>(session.billingCycle ?? 'yearly')
+  const session = useSession()
+  const [cycle, setCycle] = useState<BillingCycle>(session.subscription?.billingCycle ?? 'yearly')
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">
@@ -26,7 +26,7 @@ export function PricingWorkspace() {
             Choose the right plan for your organization
           </h1>
           <p className="max-w-xl text-base leading-relaxed text-muted-foreground">
-            Start free or upgrade anytime with our instant demo subscription checkout.
+            Start free or upgrade via Stripe test-mode Checkout with verified webhook activation.
           </p>
 
           <div
@@ -70,7 +70,7 @@ export function PricingWorkspace() {
         <section aria-label="Pricing plans" className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-4">
           {plans.map((plan, idx) => {
             const price = cycle === 'yearly' ? plan.yearlyUsd : plan.monthlyUsd
-            const isCurrent = session.signedIn && session.planId === plan.id
+            const isCurrent = session.authenticated && session.subscription?.planId === plan.id
             return (
               <article
                 key={plan.id}
@@ -184,15 +184,15 @@ export function PricingWorkspace() {
               <ShieldCheck className="size-4" aria-hidden="true" />
               Ready to explore the workspace?
             </span>
-            <h2 className="text-xl font-semibold tracking-tight">Jump straight into the live BizOS 360 dashboard</h2>
-            <p className="text-sm text-primary-foreground/80">Try demo sign-in or activate any plan in demo checkout.</p>
+            <h2 className="text-xl font-semibold tracking-tight">Jump straight into your BizOS 360 dashboard</h2>
+            <p className="text-sm text-primary-foreground/80">Sign in to access your MongoDB-backed workspace.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <Link
               href="/login"
               className="inline-flex h-10 items-center rounded-xl bg-card px-4 text-sm font-semibold text-foreground hover:bg-secondary"
             >
-              Demo Sign in
+              Sign in
             </Link>
             <Link
               href="/overview"

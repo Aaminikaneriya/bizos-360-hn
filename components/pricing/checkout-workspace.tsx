@@ -1,12 +1,13 @@
 'use client'
 
-import { ArrowLeft, ArrowRight, Check, CreditCard, FileText, Loader2, ShieldCheck } from 'lucide-react'
+import { AlertCircle, ArrowLeft, ArrowRight, Check, Loader2, ShieldCheck } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { AuthNav } from '@/components/auth/auth-shell'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { updateDemoSession, useDemoSession } from '@/lib/demo-session'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
+import { refreshSession, useSession } from '@/lib/client/session'
 import { getPlan, plans, type BillingCycle, type PlanId } from '@/lib/plans-data'
 import { cn } from '@/lib/utils'
 
@@ -15,17 +16,16 @@ const inputClass =
 
 export function CheckoutWorkspace() {
   const router = useRouter()
-  const session = useDemoSession()
+  const session = useSession()
 
   const [planId, setPlanId] = useState<PlanId>('business')
   const [billing, setBilling] = useState<BillingCycle>('yearly')
-  const [workspace, setWorkspace] = useState(session.workspace)
-  const [billingEmail, setBillingEmail] = useState(session.email)
-  const [country, setCountry] = useState('United Kingdom')
-  const [taxId, setTaxId] = useState('')
-  const [method, setMethod] = useState<'invoice' | 'demo_card'>('demo_card')
+  const [workspace, setWorkspace] = useState('')
+  const [billingEmail, setBillingEmail] = useState('')
   const [loading, setLoading] = useState(false)
+  const [stripeConfigured, setStripeConfigured] = useState<boolean | null>(null)
   const [error, setError] = useState('')
+  const [canceledNotice, setCanceledNotice] = useState(false)
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -33,36 +33,58 @@ export function CheckoutWorkspace() {
     const b = params.get('billing') as BillingCycle | null
     if (p && plans.some((x) => x.id === p)) setPlanId(p)
     if (b === 'monthly' || b === 'yearly') setBilling(b)
+    if (params.get('canceled') === '1') setCanceledNotice(true)
+
+    apiFetch<{ stripeConfigured: boolean }>('/api/billing/status')
+      .then((res) => setStripeConfigured(res.stripeConfigured))
+      .catch(() => setStripeConfigured(false))
   }, [])
 
+  const effectiveWorkspace = workspace || session.workspace?.name || ''
+  const effectiveEmail = billingEmail || session.workspace?.billingEmail || session.user?.email || ''
   const plan = getPlan(planId)
   const unitPrice = billing === 'yearly' ? plan.yearlyUsd : plan.monthlyUsd
   const billedToday = billing === 'yearly' ? unitPrice * 12 : unitPrice
   const yearlySavings = (plan.monthlyUsd - plan.yearlyUsd) * 12
 
-  function handleConfirm(e: React.FormEvent) {
+  async function handleConfirm(e: React.FormEvent) {
     e.preventDefault()
-    if (!workspace.trim()) {
+    if (!effectiveWorkspace.trim()) {
       setError('Enter your workspace or company name.')
       return
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingEmail.trim())) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effectiveEmail.trim())) {
       setError('Enter a valid billing email address.')
       return
     }
     setError('')
     setLoading(true)
 
-    window.setTimeout(() => {
-      updateDemoSession({
-        planId,
-        billingCycle: billing,
-        workspace: workspace.trim(),
-        email: billingEmail.trim().toLowerCase(),
-        signedIn: true,
+    try {
+      const res = await apiFetch<{
+        mode: 'free_activated' | 'stripe_checkout'
+        checkoutUrl?: string
+      }>('/api/billing/checkout', {
+        method: 'POST',
+        body: JSON.stringify({
+          planId,
+          billingCycle: billing,
+          workspaceName: effectiveWorkspace.trim(),
+          billingEmail: effectiveEmail.trim().toLowerCase(),
+        }),
       })
-      router.push(`/checkout/success?plan=${planId}&billing=${billing}`)
-    }, 750)
+
+      if (res.mode === 'free_activated') {
+        await refreshSession(true)
+        router.push(`/checkout/success?plan=free&billing=monthly`)
+      } else if (res.mode === 'stripe_checkout' && res.checkoutUrl) {
+        window.location.href = res.checkoutUrl
+      }
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Checkout could not be started.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -80,15 +102,34 @@ export function CheckoutWorkspace() {
 
         <div className="flex flex-col gap-2">
           <p className="font-mono text-[11px] font-semibold tracking-[0.14em] text-gold-foreground uppercase">
-            Demo Subscription Checkout
+            Subscription Billing
           </p>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
             Confirm your {plan.name} plan
           </h1>
           <p className="text-sm text-muted-foreground">
-            Frontend demo confirmation only — no real credit card details are collected and no charges are made.
+            Paid upgrades use Stripe Checkout in test mode and confirm exclusively via verified Stripe webhooks.
           </p>
         </div>
+
+        {canceledNotice ? (
+          <div className="rounded-xl border border-gold/40 bg-gold-soft/50 px-4 py-3 text-xs font-medium text-gold-foreground">
+            Stripe checkout was canceled. Your existing subscription remains unchanged.
+          </div>
+        ) : null}
+
+        {planId !== 'free' && stripeConfigured === false ? (
+          <div className="flex items-start gap-2.5 rounded-xl border border-gold/40 bg-gold-soft/60 px-4 py-3 text-xs text-gold-foreground">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <div>
+              <p className="font-semibold">Stripe test-mode credentials not configured</p>
+              <p className="mt-0.5">
+                Set <code className="font-mono">STRIPE_SECRET_KEY</code> and <code className="font-mono">STRIPE_WEBHOOK_SECRET</code> in{' '}
+                <code className="font-mono">.env.local</code> to enable paid Stripe Checkout. You can activate the Free plan immediately without Stripe.
+              </p>
+            </div>
+          </div>
+        ) : null}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.3fr_1fr]">
           <form onSubmit={handleConfirm} noValidate className="reveal flex flex-col gap-5 rounded-2xl border border-border bg-card p-6 shadow-(--shadow-card)">
@@ -144,7 +185,7 @@ export function CheckoutWorkspace() {
                 </label>
                 <input
                   id="chk-ws"
-                  value={workspace}
+                  value={effectiveWorkspace}
                   onChange={(e) => setWorkspace(e.target.value)}
                   className={inputClass}
                 />
@@ -157,76 +198,10 @@ export function CheckoutWorkspace() {
                 <input
                   id="chk-email"
                   type="email"
-                  value={billingEmail}
+                  value={effectiveEmail}
                   onChange={(e) => setBillingEmail(e.target.value)}
                   className={inputClass}
                 />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="chk-country" className="text-xs font-semibold text-foreground">
-                  Country / Region
-                </label>
-                <Select value={country} onValueChange={(v) => v && setCountry(v)}>
-                  <SelectTrigger id="chk-country" className="h-10! w-full bg-background">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="United States">United States</SelectItem>
-                    <SelectItem value="United Kingdom">United Kingdom</SelectItem>
-                    <SelectItem value="Germany">Germany</SelectItem>
-                    <SelectItem value="France">France</SelectItem>
-                    <SelectItem value="United Arab Emirates">United Arab Emirates</SelectItem>
-                    <SelectItem value="Canada">Canada</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="chk-tax" className="text-xs font-semibold text-foreground">
-                  VAT / Tax ID (optional)
-                </label>
-                <input
-                  id="chk-tax"
-                  value={taxId}
-                  onChange={(e) => setTaxId(e.target.value)}
-                  placeholder="e.g. GB-384920144"
-                  className={inputClass}
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-3 border-t border-border pt-5">
-              <span className="text-xs font-semibold text-foreground">Demo billing method</span>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => setMethod('demo_card')}
-                  className={cn(
-                    'flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors',
-                    method === 'demo_card' ? 'border-primary bg-secondary/40' : 'border-border bg-background hover:bg-muted/50',
-                  )}
-                >
-                  <CreditCard className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-                  <div>
-                    <p className="text-xs font-semibold text-foreground">Demo Card (Test Token)</p>
-                    <p className="text-[11px] text-muted-foreground">Instant approval · No card entry</p>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMethod('invoice')}
-                  className={cn(
-                    'flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors',
-                    method === 'invoice' ? 'border-primary bg-secondary/40' : 'border-border bg-background hover:bg-muted/50',
-                  )}
-                >
-                  <FileText className="mt-0.5 size-4 shrink-0 text-gold-foreground" aria-hidden="true" />
-                  <div>
-                    <p className="text-xs font-semibold text-foreground">Demo Net-14 Invoice</p>
-                    <p className="text-[11px] text-muted-foreground">Simulated corporate billing</p>
-                  </div>
-                </button>
               </div>
             </div>
 
@@ -238,11 +213,11 @@ export function CheckoutWorkspace() {
               {loading ? (
                 <>
                   <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  Activating {plan.name} plan…
+                  {planId === 'free' ? 'Activating Free plan…' : 'Creating Stripe Checkout session…'}
                 </>
               ) : (
                 <>
-                  Confirm Demo Subscription
+                  {planId === 'free' ? 'Activate Free Plan' : 'Continue to Stripe Checkout'}
                   <ArrowRight className="size-4" aria-hidden="true" />
                 </>
               )}
@@ -281,14 +256,14 @@ export function CheckoutWorkspace() {
                 </div>
               ) : null}
               <div className="mt-2 flex justify-between border-t border-border pt-3 text-base font-semibold text-foreground">
-                <span>Demo total</span>
+                <span>Total due</span>
                 <span className="font-mono text-primary tabular-nums">${billedToday} USD</span>
               </div>
             </div>
 
             <div className="flex items-center gap-2 rounded-xl bg-muted/50 px-3.5 py-2.5 text-[11px] text-muted-foreground">
               <ShieldCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />
-              Simulated demo order — updates your Settings billing status locally.
+              Subscription activates only after server/webhook verification.
             </div>
           </aside>
         </div>

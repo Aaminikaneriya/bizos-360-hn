@@ -1,62 +1,55 @@
 'use client'
 
-import { BarChart3, CircleDollarSign, Download, Gauge, TrendingUp, Users } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { BarChart3, CalendarCheck, CircleDollarSign, Download, Gauge, TrendingUp, Users } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Panel } from '@/components/dashboard/panel'
 import { ToastBanner, useToast } from '@/components/shared/toast-banner'
-import { initialClients } from '@/lib/crm-data'
-import { formatCurrency, revenueSeries } from '@/lib/dashboard-data'
-import { formatCompactCurrency, seedProjects } from '@/lib/projects-data'
-import { initialTeam } from '@/lib/team-data'
+import { apiFetch } from '@/lib/client/api'
+import { useSession } from '@/lib/client/session'
+import { formatCurrency } from '@/lib/dashboard-data'
+import { formatCompactCurrency } from '@/lib/projects-data'
 import { cn } from '@/lib/utils'
 
 const timeframes = [
-  { key: '3M', label: 'Q4 2026', months: 3 },
-  { key: '6M', label: 'H2 2026', months: 6 },
-  { key: '12M', label: 'FY 2026', months: 12 },
+  { key: '3M', label: 'Last 3M', months: 3 },
+  { key: '6M', label: 'Last 6M', months: 6 },
+  { key: '12M', label: 'Last 12M', months: 12 },
 ] as const
 
-const departmentPerformance = [
-  { dept: 'Engineering', billable: 142000, utilization: 91 },
-  { dept: 'Design', billable: 118500, utilization: 88 },
-  { dept: 'Strategy', billable: 109400, utilization: 89 },
-  { dept: 'Client Success', billable: 86200, utilization: 83 },
-  { dept: 'QA', billable: 54800, utilization: 73 },
-]
+type ReportsPayload = {
+  revenueSeries: { month: string; revenue: number; expenses: number }[]
+  departmentPerformance: { dept: string; billable: number; utilization: number; members: number }[]
+  teamSummary: { totalMembers: number; avgUtilization: number; totalAllocatedHours: number; totalCapacityHours: number }
+  attendanceSummary: { totalShifts: number; totalWorkedHours: number; pendingLeaves: number; approvedLeaves: number }
+  taskSummary: { total: number; done: number; inProgress: number }
+  topClients: { id: string; company: string; industry: string; status: string; annualValue: number }[]
+  projectBudgets: { id: string; slug: string; name: string; budget: number; spent: number; progress: number; status: string }[]
+}
 
 export function ReportsWorkspace() {
+  const session = useSession()
   const [range, setRange] = useState<(typeof timeframes)[number]['key']>('12M')
+  const [data, setData] = useState<ReportsPayload | null>(null)
+  const [loading, setLoading] = useState(true)
   const { message, notify, dismiss } = useToast()
 
-  const series = useMemo(() => {
-    const count = timeframes.find((t) => t.key === range)?.months ?? 12
-    return revenueSeries.slice(-count)
-  }, [range])
+  const monthsCount = timeframes.find((t) => t.key === range)?.months ?? 12
 
-  const totals = useMemo(() => {
-    const rev = series.reduce((s, d) => s + d.revenue, 0)
-    const exp = series.reduce((s, d) => s + d.expenses, 0)
-    const margin = rev ? Math.round(((rev - exp) / rev) * 100) : 0
-    const avgUtil = Math.round(
-      (initialTeam.reduce((s, m) => s + m.allocatedHours, 0) /
-        Math.max(1, initialTeam.reduce((s, m) => s + m.capacityHours, 0))) *
-        100,
-    )
-    const totalBudget = seedProjects.reduce((s, p) => s + p.budget, 0)
-    const totalSpent = seedProjects.reduce((s, p) => s + p.spent, 0)
-    return { rev, exp, profit: rev - exp, margin, avgUtil, totalBudget, totalSpent }
-  }, [series])
-
-  const topClients = useMemo(
-    () => [...initialClients].sort((a, b) => b.annualValue - a.annualValue).slice(0, 6),
-    [],
-  )
+  useEffect(() => {
+    if (session.loading || !session.authenticated) return
+    setLoading(true)
+    apiFetch<ReportsPayload>(`/api/reports?months=${monthsCount}`)
+      .then((res) => setData(res))
+      .catch(() => null)
+      .finally(() => setLoading(false))
+  }, [session.loading, session.authenticated, session.workspace?.id, monthsCount])
 
   function handleExport() {
+    if (!data) return
     const lines = [
       'Month,Revenue,Expenses,NetProfit',
-      ...series.map((s) => `${s.month},${s.revenue},${s.expenses},${s.revenue - s.expenses}`),
+      ...data.revenueSeries.map((s) => `${s.month},${s.revenue},${s.expenses},${s.revenue - s.expenses}`),
     ]
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
@@ -68,6 +61,25 @@ export function ReportsWorkspace() {
     notify(`Exported ${range} financial & delivery report`)
   }
 
+  if (loading || !data) {
+    return (
+      <div className="flex flex-col gap-6">
+        <div className="h-16 w-72 animate-pulse rounded-2xl bg-muted" />
+        <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-32 animate-pulse rounded-2xl border border-border bg-card" />
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  const periodRev = data.revenueSeries.reduce((s, d) => s + d.revenue, 0)
+  const periodExp = data.revenueSeries.reduce((s, d) => s + d.expenses, 0)
+  const margin = periodRev ? Math.round(((periodRev - periodExp) / periodRev) * 100) : 0
+  const totalBudget = data.projectBudgets.reduce((s, p) => s + p.budget, 0)
+  const totalSpent = data.projectBudgets.reduce((s, p) => s + p.spent, 0)
+
   return (
     <>
       <section className="reveal flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
@@ -77,7 +89,7 @@ export function ReportsWorkspace() {
             Reports &amp; Analytics
           </h2>
           <p className="max-w-xl text-[15px] leading-relaxed text-muted-foreground">
-            Recognized revenue, operating margins, team utilization and portfolio budget health.
+            Live database analytics across revenue, employee utilization, attendance hours and project margins.
           </p>
         </div>
 
@@ -111,10 +123,15 @@ export function ReportsWorkspace() {
 
       <section aria-label="Executive KPIs" className="grid grid-cols-2 gap-4 xl:grid-cols-4">
         {[
-          { label: `Period Revenue (${range})`, value: formatCurrency(totals.rev), hint: `Net: ${formatCurrency(totals.profit)}`, icon: CircleDollarSign },
-          { label: 'Operating Margin', value: `${totals.margin}%`, hint: `Expenses: ${formatCurrency(totals.exp)}`, icon: TrendingUp },
-          { label: 'Team Utilization', value: `${totals.avgUtil}%`, hint: `${initialTeam.length} active team seats`, icon: Users },
-          { label: 'Portfolio Burn', value: `${Math.round((totals.totalSpent / totals.totalBudget) * 100)}%`, hint: `${formatCompactCurrency(totals.totalSpent)} of ${formatCompactCurrency(totals.totalBudget)}`, icon: Gauge },
+          { label: `Period Revenue (${range})`, value: formatCurrency(periodRev), hint: `Net: ${formatCurrency(periodRev - periodExp)}`, icon: CircleDollarSign },
+          { label: 'Operating Margin', value: `${margin}%`, hint: `Est. expenses: ${formatCurrency(periodExp)}`, icon: TrendingUp },
+          { label: 'Team Utilization', value: `${data.teamSummary.avgUtilization}%`, hint: `${data.teamSummary.totalMembers} team seats`, icon: Users },
+          {
+            label: 'Attendance Logged',
+            value: `${data.attendanceSummary.totalWorkedHours}h`,
+            hint: `${data.attendanceSummary.totalShifts} shifts · ${data.attendanceSummary.pendingLeaves} pending PTO`,
+            icon: CalendarCheck,
+          },
         ].map((card, i) => {
           const Icon = card.icon
           return (
@@ -137,10 +154,10 @@ export function ReportsWorkspace() {
       </section>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <Panel title="Revenue vs. Operating Expenses" description="Monthly recognized billing trend" delay={200}>
+        <Panel title="Revenue vs. Operating Expenses" description="Aggregated from workspace invoices" delay={200}>
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={series} margin={{ top: 10, right: 8, left: -10, bottom: 0 }}>
+              <AreaChart data={data.revenueSeries} margin={{ top: 10, right: 8, left: -10, bottom: 0 }}>
                 <defs>
                   <linearGradient id="rep-rev" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="var(--primary)" stopOpacity={0.22} />
@@ -155,10 +172,7 @@ export function ReportsWorkspace() {
                   tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
                   tickFormatter={(v: number) => `$${Math.round(v / 1000)}k`}
                 />
-                <Tooltip
-                  formatter={(value) => formatCurrency(Number(value ?? 0))}
-                  contentStyle={{ borderRadius: '12px', borderColor: 'var(--border)' }}
-                />
+                <Tooltip formatter={(value) => formatCurrency(Number(value ?? 0))} />
                 <Area type="monotone" dataKey="expenses" name="Expenses" stroke="var(--gold)" strokeWidth={2} fill="none" />
                 <Area type="monotone" dataKey="revenue" name="Revenue" stroke="var(--primary)" strokeWidth={2.25} fill="url(#rep-rev)" />
               </AreaChart>
@@ -166,10 +180,10 @@ export function ReportsWorkspace() {
           </div>
         </Panel>
 
-        <Panel title="Billable Output by Department" description="Quarter-to-date billable contribution ($)" delay={260}>
+        <Panel title="Billable Capacity by Department" description="Estimated monthly billable run rate ($)" delay={260}>
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={departmentPerformance} margin={{ top: 10, right: 8, left: -10, bottom: 0 }}>
+              <BarChart data={data.departmentPerformance} margin={{ top: 10, right: 8, left: -10, bottom: 0 }}>
                 <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
                 <XAxis dataKey="dept" tickLine={false} axisLine={false} tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }} />
                 <YAxis
@@ -178,11 +192,8 @@ export function ReportsWorkspace() {
                   tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }}
                   tickFormatter={(v: number) => `$${Math.round(v / 1000)}k`}
                 />
-                <Tooltip
-                  formatter={(value) => formatCurrency(Number(value ?? 0))}
-                  contentStyle={{ borderRadius: '12px', borderColor: 'var(--border)' }}
-                />
-                <Bar dataKey="billable" name="Billable revenue" fill="var(--primary)" radius={[8, 8, 0, 0]} />
+                <Tooltip formatter={(value) => formatCurrency(Number(value ?? 0))} />
+                <Bar dataKey="billable" name="Monthly billable" fill="var(--primary)" radius={[8, 8, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -190,19 +201,17 @@ export function ReportsWorkspace() {
       </div>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <Panel title="Top Accounts by Annual Value" description="Highest-value client relationships" delay={300}>
+        <Panel title="Top Accounts by Annual Value" description="Live CRM client value distribution" delay={300}>
           <ul className="divide-y divide-border">
-            {topClients.map((client) => (
+            {data.topClients.map((client) => (
               <li key={client.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                 <div className="flex min-w-0 flex-col">
                   <span className="truncate text-sm font-semibold text-foreground">{client.company}</span>
                   <span className="text-xs text-muted-foreground">
-                    {client.industry} · {client.status}
+                    {client.industry || 'General'} · {client.status}
                   </span>
                 </div>
-                <span className="font-mono text-sm font-semibold text-primary tabular-nums">
-                  {formatCurrency(client.annualValue)}
-                </span>
+                <span className="font-mono text-sm font-semibold text-primary tabular-nums">{formatCurrency(client.annualValue)}</span>
               </li>
             ))}
           </ul>
@@ -210,12 +219,12 @@ export function ReportsWorkspace() {
 
         <Panel
           title="Project Budget Utilization"
-          description="Live contracted spend vs. ceiling"
+          description={`${totalBudget ? Math.round((totalSpent / totalBudget) * 100) : 0}% portfolio burn (${data.taskSummary.done}/${data.taskSummary.total} tasks completed)`}
           action={<BarChart3 className="size-4 text-gold" aria-hidden="true" />}
           delay={340}
         >
           <ul className="flex flex-col gap-4">
-            {seedProjects.slice(0, 5).map((p) => {
+            {data.projectBudgets.map((p) => {
               const pct = p.budget ? Math.round((p.spent / p.budget) * 100) : 0
               const over = p.spent > p.budget
               return (

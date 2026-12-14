@@ -3,13 +3,15 @@
 import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
 import { cn } from '@/lib/utils'
 
 const inputClass =
   'h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm text-foreground transition-all placeholder:text-muted-foreground focus:border-primary/40 focus:bg-card focus:ring-4 focus:ring-secondary focus:outline-none'
 
 export function ResetPasswordForm() {
-  const [email, setEmail] = useState('amara@okaforlane.com')
+  const [email, setEmail] = useState('')
+  const [otp, setOtp] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [showNew, setShowNew] = useState(false)
@@ -21,11 +23,21 @@ export function ResetPasswordForm() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const paramEmail = params.get('email')
+    const devOtp = params.get('devOtp')
     if (paramEmail) setEmail(paramEmail)
+    if (devOtp) setOtp(devOtp)
   }, [])
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (!email.trim()) {
+      setError('Email address is required.')
+      return
+    }
+    if (!/^\d{6}$/.test(otp.trim())) {
+      setError('Enter the 6-digit reset OTP.')
+      return
+    }
     if (newPassword.length < 8) {
       setError('New password must be at least 8 characters.')
       return
@@ -34,12 +46,24 @@ export function ResetPasswordForm() {
       setError('Passwords do not match.')
       return
     }
+
     setError('')
     setLoading(true)
-    window.setTimeout(() => {
-      setLoading(false)
+    try {
+      await apiFetch('/api/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          otp: otp.trim(),
+          newPassword,
+        }),
+      })
       setDone(true)
-    }, 650)
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to reset password.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -52,7 +76,7 @@ export function ResetPasswordForm() {
           <div className="flex flex-col gap-2">
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">Password updated</h1>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Your demo password for <span className="font-semibold text-foreground">{email}</span> has been reset.
+              Your password for <span className="font-semibold text-foreground">{email}</span> has been reset.
             </p>
           </div>
           <Link
@@ -72,9 +96,9 @@ export function ResetPasswordForm() {
             <p className="mt-1 font-mono text-[11px] font-medium tracking-[0.14em] text-gold-foreground uppercase">
               Set New Password
             </p>
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">Create a new password</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">Reset password</h1>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Updating credentials for <span className="font-semibold text-foreground">{email}</span>.
+              Verify your 6-digit OTP and enter a new password.
             </p>
           </div>
 
@@ -84,6 +108,35 @@ export function ResetPasswordForm() {
                 {error}
               </p>
             ) : null}
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="rp-email" className="text-xs font-semibold text-foreground">
+                Work email
+              </label>
+              <input
+                id="rp-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@company.com"
+                className={inputClass}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="rp-otp" className="text-xs font-semibold text-foreground">
+                6-digit reset OTP
+              </label>
+              <input
+                id="rp-otp"
+                inputMode="numeric"
+                maxLength={6}
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="000000"
+                className={cn(inputClass, 'font-mono tracking-[0.25em]')}
+              />
+            </div>
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="rp-new" className="text-xs font-semibold text-foreground">
@@ -165,7 +218,7 @@ export function ResetPasswordForm() {
           Back to Sign in
         </Link>
         <Link href="/forgot-password" className="hover:text-foreground">
-          Request another link
+          Request another code
         </Link>
       </div>
     </div>

@@ -3,7 +3,7 @@
 import { Bell, Check, ChevronDown, CircleHelp, ExternalLink, LogOut, Menu, Search, Settings, Users, Zap } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,7 +14,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
-import { signOutDemoSession, useDemoSession } from '@/lib/demo-session'
+import { apiFetch } from '@/lib/client/api'
+import { logoutSession, useSession } from '@/lib/client/session'
 import { getPlan } from '@/lib/plans-data'
 import { cn } from '@/lib/utils'
 
@@ -24,42 +25,37 @@ type TopbarProps = {
   onOpenSearch: () => void
 }
 
-const initialNotifications = [
-  {
-    id: 'n1',
-    title: 'Brightwater Health paid $18,400',
-    detail: 'INV-2418 settled via wire transfer',
-    time: '12 min ago',
-    href: '/invoices',
-    unread: true,
-  },
-  {
-    id: 'n2',
-    title: 'Atlas Rebrand milestone slipped',
-    detail: '6 downstream tasks awaiting client approval',
-    time: '2 h ago',
-    href: '/projects/atlas-rebrand',
-    unread: true,
-  },
-  {
-    id: 'n3',
-    title: '5 leave requests awaiting review',
-    detail: 'Dec 21 – Jan 2 delivery coverage check',
-    time: 'Yesterday',
-    href: '/attendance',
-    unread: true,
-  },
-]
+type NotificationItem = {
+  id: string
+  title: string
+  detail: string
+  dueLabel: string
+  targetHref: string
+  read: boolean
+}
 
 export function Topbar({ title, onMenu, onOpenSearch }: TopbarProps) {
   const router = useRouter()
-  const session = useDemoSession()
-  const plan = getPlan(session.planId)
-  const [notifications, setNotifications] = useState(initialNotifications)
-  const unreadCount = notifications.filter((n) => n.unread).length
+  const session = useSession()
+  const plan = getPlan(session.subscription?.planId)
+  const [notifications, setNotifications] = useState<NotificationItem[]>([])
 
-  function handleSignOut() {
-    signOutDemoSession()
+  useEffect(() => {
+    if (!session.authenticated) return
+    apiFetch<{ items: NotificationItem[] }>('/api/actions?notifications=1')
+      .then((res) => setNotifications(res.items.slice(0, 5)))
+      .catch(() => null)
+  }, [session.authenticated, session.workspace?.id])
+
+  const unreadCount = notifications.filter((n) => !n.read).length
+
+  async function markAllRead() {
+    setNotifications((list) => list.map((n) => ({ ...n, read: true })))
+    await apiFetch('/api/notifications/read-all', { method: 'POST' }).catch(() => null)
+  }
+
+  async function handleSignOut() {
+    await logoutSession()
     router.push('/login?signedOut=1')
   }
 
@@ -76,7 +72,7 @@ export function Topbar({ title, onMenu, onOpenSearch }: TopbarProps) {
 
       <div className="flex min-w-0 flex-col">
         <p className="hidden font-mono text-[10px] tracking-[0.14em] text-muted-foreground uppercase sm:block">
-          {session.workspace}
+          {session.workspace?.name || 'BizOS 360'}
         </p>
         <h1 className="truncate text-base font-semibold tracking-tight text-foreground md:text-lg">{title}</h1>
       </div>
@@ -123,7 +119,7 @@ export function Topbar({ title, onMenu, onOpenSearch }: TopbarProps) {
               {unreadCount > 0 ? (
                 <button
                   type="button"
-                  onClick={() => setNotifications((list) => list.map((n) => ({ ...n, unread: false })))}
+                  onClick={markAllRead}
                   className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                 >
                   <Check className="size-3" aria-hidden="true" />
@@ -132,22 +128,29 @@ export function Topbar({ title, onMenu, onOpenSearch }: TopbarProps) {
               ) : null}
             </PopoverHeader>
             <ul className="divide-y divide-border">
-              {notifications.map((n) => (
-                <li key={n.id}>
-                  <Link
-                    href={n.href}
-                    onClick={() => setNotifications((list) => list.map((x) => (x.id === n.id ? { ...x, unread: false } : x)))}
-                    className={cn('flex flex-col gap-0.5 px-4 py-3 transition-colors hover:bg-muted/60', n.unread && 'bg-secondary/30')}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-semibold text-foreground">{n.title}</span>
-                      {n.unread ? <span className="size-1.5 shrink-0 rounded-full bg-gold" aria-hidden="true" /> : null}
-                    </div>
-                    <span className="text-xs text-muted-foreground">{n.detail}</span>
-                    <span className="font-mono text-[10px] text-muted-foreground">{n.time}</span>
-                  </Link>
-                </li>
-              ))}
+              {notifications.length === 0 ? (
+                <li className="px-4 py-6 text-center text-xs text-muted-foreground">No workspace alerts right now.</li>
+              ) : (
+                notifications.map((n) => (
+                  <li key={n.id}>
+                    <Link
+                      href={n.targetHref || '/actions'}
+                      onClick={() => {
+                        setNotifications((list) => list.map((x) => (x.id === n.id ? { ...x, read: true } : x)))
+                        void apiFetch(`/api/actions/${n.id}`, { method: 'PATCH', body: JSON.stringify({ read: true }) }).catch(() => null)
+                      }}
+                      className={cn('flex flex-col gap-0.5 px-4 py-3 transition-colors hover:bg-muted/60', !n.read && 'bg-secondary/30')}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-semibold text-foreground">{n.title}</span>
+                        {!n.read ? <span className="size-1.5 shrink-0 rounded-full bg-gold" aria-hidden="true" /> : null}
+                      </div>
+                      <span className="line-clamp-2 text-xs text-muted-foreground">{n.detail}</span>
+                      <span className="font-mono text-[10px] text-muted-foreground">{n.dueLabel}</span>
+                    </Link>
+                  </li>
+                ))
+              )}
             </ul>
             <div className="border-t border-border px-4 py-2.5">
               <Link href="/actions" className="text-xs font-semibold text-primary hover:underline">
@@ -200,22 +203,22 @@ export function Topbar({ title, onMenu, onOpenSearch }: TopbarProps) {
         <DropdownMenu>
           <DropdownMenuTrigger
             className="flex items-center gap-2.5 rounded-lg py-1 pr-2 pl-1 transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2"
-            aria-label={`Account menu for ${session.fullName}`}
+            aria-label={`Account menu for ${session.user?.name || 'User'}`}
           >
             <span className="flex size-9 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-primary ring-1 ring-primary/15">
-              {session.initials}
+              {session.user?.initials || 'AO'}
             </span>
             <span className="hidden flex-col text-left leading-tight xl:flex">
-              <span className="text-[13px] font-semibold text-foreground">{session.fullName}</span>
-              <span className="text-[11px] text-muted-foreground">{session.role}</span>
+              <span className="text-[13px] font-semibold text-foreground">{session.user?.name || 'Loading…'}</span>
+              <span className="text-[11px] text-muted-foreground">{session.membership?.role || 'Member'}</span>
             </span>
             <ChevronDown className="hidden size-4 text-muted-foreground xl:block" aria-hidden="true" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-60 rounded-xl p-1.5">
             <DropdownMenuGroup>
               <DropdownMenuLabel className="flex flex-col gap-0.5 py-1.5">
-                <span className="truncate text-xs font-semibold text-foreground">{session.fullName}</span>
-                <span className="truncate font-mono text-[10px] font-normal text-muted-foreground">{session.email}</span>
+                <span className="truncate text-xs font-semibold text-foreground">{session.user?.name || 'User'}</span>
+                <span className="truncate font-mono text-[10px] font-normal text-muted-foreground">{session.user?.email}</span>
               </DropdownMenuLabel>
               <DropdownMenuItem render={<Link href="/actions" />}>
                 <Zap aria-hidden="true" />
@@ -238,13 +241,13 @@ export function Topbar({ title, onMenu, onOpenSearch }: TopbarProps) {
             <div className="flex items-center justify-between px-2 py-1.5 text-[11px] text-muted-foreground">
               <span>{plan.name} plan</span>
               <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-[10px] font-semibold text-primary">
-                {session.signedIn ? 'Demo active' : 'Guest view'}
+                {session.membership?.role || 'Member'}
               </span>
             </div>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onClick={handleSignOut}>
               <LogOut aria-hidden="true" />
-              {session.signedIn ? 'Sign out' : 'Sign in'}
+              Sign out
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

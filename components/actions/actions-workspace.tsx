@@ -9,26 +9,42 @@ import {
   CircleDollarSign,
   Clock,
   Handshake,
-  RotateCcw,
+  Plus,
   Search,
   Sparkles,
+  Trash2,
   Users,
   Zap,
 } from 'lucide-react'
 import Link from 'next/link'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ToastBanner, useToast } from '@/components/shared/toast-banner'
-import { usePersistentState } from '@/lib/use-persistent-state'
-import {
-  actionCategoryLabels,
-  initialActions,
-  type ActionCategory,
-  type ActionItem,
-  type ActionPriority,
-  type ActionState,
-} from '@/lib/actions-data'
-import { getMember } from '@/lib/tasks-data'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import type { ActionCategory, ActionPriority, ActionState } from '@/lib/actions-data'
+import { actionCategoryLabels } from '@/lib/actions-data'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
+import { useSession } from '@/lib/client/session'
 import { cn } from '@/lib/utils'
+
+type ApiActionItem = {
+  id: string
+  title: string
+  detail: string
+  category: ActionCategory
+  priority: ActionPriority
+  state: ActionState
+  cta: string
+  targetHref: string
+  dueLabel: string
+  dueDate?: string
+  ownerId: string
+  ownerName: string
+  ownerInitials: string
+  impact?: string
+}
+
+type TeamOption = { id: string; name: string }
 
 const categoryIcons: Record<ActionCategory, typeof CircleDollarSign> = {
   finance: CircleDollarSign,
@@ -43,12 +59,44 @@ const priorityStyles: Record<ActionPriority, { label: string; className: string 
   normal: { label: 'Normal', className: 'bg-secondary text-primary' },
 }
 
+const inputClass =
+  'h-10 w-full rounded-lg border border-border bg-card px-3 text-sm text-foreground transition-all placeholder:text-muted-foreground focus:border-primary/40 focus:ring-4 focus:ring-secondary focus:outline-none'
+
 export function ActionsWorkspace() {
-  const [items, setItems] = usePersistentState<ActionItem[]>('bizos_actions_v1', initialActions)
+  const session = useSession()
+  const [items, setItems] = useState<ApiActionItem[]>([])
+  const [members, setMembers] = useState<TeamOption[]>([])
+  const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<'all' | ActionCategory>('all')
   const [stateFilter, setStateFilter] = useState<ActionState>('open')
+  const [createOpen, setCreateOpen] = useState(false)
+  const [title, setTitle] = useState('')
+  const [detail, setDetail] = useState('')
+  const [newCategory, setNewCategory] = useState<ActionCategory>('project')
+  const [priority, setPriority] = useState<ActionPriority>('high')
+  const [dueDate, setDueDate] = useState('')
+  const [ownerId, setOwnerId] = useState('')
+  const [impact, setImpact] = useState('')
+  const [formError, setFormError] = useState('')
   const { message, notify, dismiss } = useToast()
+
+  const canManage = ['Owner', 'Admin', 'Manager'].includes(session.membership?.role || '')
+
+  useEffect(() => {
+    if (session.loading || !session.authenticated) return
+    setLoading(true)
+    Promise.all([
+      apiFetch<{ items: ApiActionItem[] }>('/api/actions'),
+      apiFetch<{ members: TeamOption[] }>('/api/team'),
+    ])
+      .then(([actRes, teamRes]) => {
+        setItems(actRes.items)
+        setMembers(teamRes.members)
+      })
+      .catch(() => null)
+      .finally(() => setLoading(false))
+  }, [session.loading, session.authenticated, session.workspace?.id])
 
   const summary = useMemo(() => {
     const open = items.filter((i) => i.state === 'open')
@@ -66,18 +114,64 @@ export function ActionsWorkspace() {
         if (i.state !== stateFilter) return false
         if (category !== 'all' && i.category !== category) return false
         if (!q) return true
-        return `${i.title} ${i.detail} ${i.impact ?? ''}`.toLowerCase().includes(q)
+        return `${i.title} ${i.detail} ${i.impact ?? ''} ${i.ownerName}`.toLowerCase().includes(q)
       })
       .sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority])
   }, [items, query, category, stateFilter])
 
-  function setItemState(id: string, next: ActionState) {
-    const target = items.find((i) => i.id === id)
-    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, state: next } : i)))
-    if (target) {
-      if (next === 'resolved') notify(`Resolved: ${target.title}`)
-      else if (next === 'snoozed') notify(`Snoozed for 24h: ${target.title}`)
-      else notify(`Reopened: ${target.title}`)
+  async function setItemState(id: string, next: ActionState) {
+    try {
+      const res = await apiFetch<{ item: ApiActionItem }>(`/api/actions/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ state: next }),
+      })
+      setItems((prev) => prev.map((i) => (i.id === id ? res.item : i)))
+      notify(next === 'resolved' ? `Resolved: ${res.item.title}` : next === 'snoozed' ? `Snoozed: ${res.item.title}` : `Reopened: ${res.item.title}`)
+    } catch (err) {
+      notify(err instanceof ApiClientError ? err.message : 'Update failed')
+    }
+  }
+
+  async function deleteItem(id: string) {
+    try {
+      await apiFetch(`/api/actions/${id}`, { method: 'DELETE' })
+      setItems((prev) => prev.filter((i) => i.id !== id))
+      notify('Action deleted')
+    } catch (err) {
+      notify(err instanceof ApiClientError ? err.message : 'Delete failed')
+    }
+  }
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault()
+    if (title.trim().length < 3 || detail.trim().length < 3) {
+      setFormError('Enter both a title and description.')
+      return
+    }
+    try {
+      const res = await apiFetch<{ item: ApiActionItem }>('/api/actions', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: title.trim(),
+          detail: detail.trim(),
+          category: newCategory,
+          priority,
+          dueDate,
+          dueLabel: dueDate || 'Today',
+          impact: impact.trim(),
+          ...(ownerId ? { ownerId } : {}),
+        }),
+      })
+      setItems((prev) => [res.item, ...prev])
+      setTitle('')
+      setDetail('')
+      setImpact('')
+      setDueDate('')
+      setFormError('')
+      setCreateOpen(false)
+      notify('Smart action created')
+    } catch (err) {
+      setFormError(err instanceof ApiClientError ? err.message : 'Failed to create action')
     }
   }
 
@@ -96,26 +190,23 @@ export function ActionsWorkspace() {
             Prioritized exceptions across billing, delivery risks, client renewals and team capacity.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setItems(initialActions)
-            setStateFilter('open')
-            setCategory('all')
-            notify('Action queue refreshed')
-          }}
-          className="inline-flex h-10 items-center gap-2 self-start rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground shadow-(--shadow-card) transition-colors hover:border-primary/30 hover:bg-secondary/50 md:self-auto"
-        >
-          <RotateCcw className="size-4" aria-hidden="true" />
-          Refresh signals
-        </button>
+        {canManage ? (
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="inline-flex h-10 items-center gap-2 self-start rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-(--shadow-lift) transition-all hover:-translate-y-px hover:bg-primary/90 md:self-auto"
+          >
+            <Plus className="size-4" aria-hidden="true" />
+            New action
+          </button>
+        ) : null}
       </section>
 
       <section aria-label="Action summary" className="grid grid-cols-2 gap-4 xl:grid-cols-4">
         {[
           { label: 'Open Queue', value: String(summary.open), hint: 'Need review today', icon: Zap, tone: 'bg-gold-soft text-gold-foreground' },
           { label: 'Critical Priority', value: String(summary.critical), hint: 'Immediate escalation', icon: BellRing, tone: 'bg-destructive/10 text-destructive' },
-          { label: 'Snoozed', value: String(summary.snoozed), hint: 'Deferred 24 hours', icon: Clock, tone: 'bg-muted text-muted-foreground' },
+          { label: 'Snoozed', value: String(summary.snoozed), hint: 'Deferred items', icon: Clock, tone: 'bg-muted text-muted-foreground' },
           { label: 'Resolved', value: String(summary.resolved), hint: 'Cleared from queue', icon: CheckCircle2, tone: 'bg-secondary text-primary' },
         ].map((card, i) => {
           const Icon = card.icon
@@ -138,7 +229,7 @@ export function ActionsWorkspace() {
         })}
       </section>
 
-      <section className="reveal flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-(--shadow-card)" style={{ animationDelay: '220ms' }}>
+      <section className="reveal flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-(--shadow-card)">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
           <div className="relative flex-1">
             <label htmlFor="actions-search" className="sr-only">
@@ -150,7 +241,7 @@ export function ActionsWorkspace() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search alerts, clients or impact…"
+              placeholder="Search alerts, owners or impact…"
               className="h-10 w-full rounded-lg border border-border bg-background pr-3 pl-10 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary/40 focus:bg-card focus:ring-4 focus:ring-secondary focus:outline-none"
             />
           </div>
@@ -200,7 +291,9 @@ export function ActionsWorkspace() {
       </section>
 
       <section aria-label="Action items" className="flex flex-col gap-3">
-        {visible.length === 0 ? (
+        {loading ? (
+          <div className="h-40 animate-pulse rounded-2xl border border-border bg-card" />
+        ) : visible.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-border bg-card px-6 py-16 text-center">
             <span className="flex size-12 items-center justify-center rounded-xl bg-secondary text-primary">
               <Sparkles className="size-6" aria-hidden="true" />
@@ -208,19 +301,14 @@ export function ActionsWorkspace() {
             <p className="text-base font-semibold text-foreground">
               {stateFilter === 'open' ? 'Queue is all clear' : `No ${stateFilter} actions`}
             </p>
-            <p className="max-w-sm text-sm text-muted-foreground">
-              Switch tabs or adjust your category filter to review other operational signals.
-            </p>
           </div>
         ) : (
-          visible.map((item, idx) => {
-            const Icon = categoryIcons[item.category]
-            const priority = priorityStyles[item.priority]
-            const owner = getMember(item.ownerId)
+          visible.map((item) => {
+            const Icon = categoryIcons[item.category] || Briefcase
+            const pr = priorityStyles[item.priority]
             return (
               <article
                 key={item.id}
-                style={{ animationDelay: `${260 + Math.min(idx, 8) * 35}ms` }}
                 className="reveal flex flex-col gap-4 rounded-2xl border border-border bg-card p-5 shadow-(--shadow-card) transition-all hover:border-primary/25 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="flex items-start gap-4">
@@ -232,9 +320,7 @@ export function ActionsWorkspace() {
                       <h3 className={cn('text-[15px] font-semibold text-foreground', item.state === 'resolved' && 'line-through opacity-70')}>
                         {item.title}
                       </h3>
-                      <span className={cn('rounded-md px-2 py-0.5 text-[11px] font-semibold', priority.className)}>
-                        {priority.label}
-                      </span>
+                      <span className={cn('rounded-md px-2 py-0.5 text-[11px] font-semibold', pr.className)}>{pr.label}</span>
                       {item.impact ? (
                         <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] font-medium text-foreground">
                           {item.impact}
@@ -245,9 +331,9 @@ export function ActionsWorkspace() {
                     <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                         <span className="flex size-5 items-center justify-center rounded-full bg-secondary text-[9px] font-semibold text-primary">
-                          {owner.initials}
+                          {item.ownerInitials}
                         </span>
-                        {owner.name}
+                        {item.ownerName}
                       </span>
                       <span>·</span>
                       <span>{actionCategoryLabels[item.category]}</span>
@@ -259,7 +345,7 @@ export function ActionsWorkspace() {
 
                 <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
                   <Link
-                    href={item.targetHref}
+                    href={item.targetHref || '/overview'}
                     className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground shadow-(--shadow-card) transition-all hover:bg-primary/90"
                   >
                     {item.cta}
@@ -290,16 +376,132 @@ export function ActionsWorkspace() {
                       onClick={() => setItemState(item.id, 'open')}
                       className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-muted"
                     >
-                      <RotateCcw className="size-3.5" aria-hidden="true" />
                       Reopen
                     </button>
                   )}
+                  {canManage ? (
+                    <button
+                      type="button"
+                      onClick={() => deleteItem(item.id)}
+                      aria-label="Delete action"
+                      className="flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                    >
+                      <Trash2 className="size-4" aria-hidden="true" />
+                    </button>
+                  ) : null}
                 </div>
               </article>
             )
           })
         )}
       </section>
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="flex flex-col gap-0 overflow-hidden rounded-2xl p-0 ring-border sm:max-w-lg">
+          <DialogHeader className="border-b border-border px-6 pt-6 pb-4">
+            <DialogTitle className="text-lg font-semibold">Create smart action</DialogTitle>
+            <DialogDescription className="text-sm text-muted-foreground">
+              Assign a priority follow-up or operational alert to a team member.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreate} className="flex flex-col gap-4 px-6 py-5">
+            {formError ? (
+              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive">
+                {formError}
+              </p>
+            ) : null}
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="act-title" className="text-xs font-semibold text-foreground">
+                Title
+              </label>
+              <input id="act-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Review Q1 renewal terms" className={inputClass} />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="act-detail" className="text-xs font-semibold text-foreground">
+                Details
+              </label>
+              <textarea
+                id="act-detail"
+                rows={3}
+                value={detail}
+                onChange={(e) => setDetail(e.target.value)}
+                placeholder="Context and expected action…"
+                className={`${inputClass} h-auto resize-none py-2`}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="act-cat" className="text-xs font-semibold text-foreground">
+                  Category
+                </label>
+                <Select value={newCategory} onValueChange={(v) => v && setNewCategory(v as ActionCategory)}>
+                  <SelectTrigger id="act-cat" className="h-10! w-full bg-card">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="finance">Finance</SelectItem>
+                    <SelectItem value="project">Projects</SelectItem>
+                    <SelectItem value="team">Team</SelectItem>
+                    <SelectItem value="client">Clients</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="act-pri" className="text-xs font-semibold text-foreground">
+                  Priority
+                </label>
+                <Select value={priority} onValueChange={(v) => v && setPriority(v as ActionPriority)}>
+                  <SelectTrigger id="act-pri" className="h-10! w-full bg-card">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="critical">Critical</SelectItem>
+                    <SelectItem value="high">High</SelectItem>
+                    <SelectItem value="normal">Normal</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="act-owner" className="text-xs font-semibold text-foreground">
+                  Assign to
+                </label>
+                <Select value={ownerId} onValueChange={(v) => v && setOwnerId(v)}>
+                  <SelectTrigger id="act-owner" className="h-10! w-full bg-card">
+                    <SelectValue placeholder="Me" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {members.map((m) => (
+                      <SelectItem key={m.id} value={m.id}>
+                        {m.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="act-due" className="text-xs font-semibold text-foreground">
+                  Due date
+                </label>
+                <input id="act-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={inputClass} />
+              </div>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="act-impact" className="text-xs font-semibold text-foreground">
+                Impact tag (optional)
+              </label>
+              <input id="act-impact" value={impact} onChange={(e) => setImpact(e.target.value)} placeholder="e.g. $24,000 ARR" className={inputClass} />
+            </div>
+            <DialogFooter className="-mx-6 -mb-5 mt-2 rounded-b-2xl border-t border-border bg-muted/50 px-6 py-4">
+              <button type="button" onClick={() => setCreateOpen(false)} className="inline-flex h-10 items-center rounded-lg border border-border bg-card px-4 text-sm font-medium">
+                Cancel
+              </button>
+              <button type="submit" className="inline-flex h-10 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground">
+                Create action
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <ToastBanner message={message} onDismiss={dismiss} />
     </>

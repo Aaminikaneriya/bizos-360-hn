@@ -4,7 +4,6 @@ import { Plus, ReceiptText, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { initialClients } from '@/lib/crm-data'
 import {
   currencies,
   formatMoney,
@@ -15,7 +14,12 @@ import {
   type InvoiceRecord,
   type InvoiceStatus,
 } from '@/lib/invoices-data'
-import { seedProjects } from '@/lib/projects-data'
+
+export type InvoiceClientOption = {
+  company: string
+  name: string
+  email: string
+}
 
 export type InvoiceDraft = {
   clientCompany: string
@@ -27,6 +31,7 @@ export type InvoiceDraft = {
   status: InvoiceStatus
   currency: CurrencyCode
   taxRate: number
+  discountAmount: number
   items: InvoiceLineItem[]
   notes: string
 }
@@ -41,45 +46,52 @@ function blankLine(): InvoiceLineItem {
 function InvoiceForm({
   todayIso,
   editing,
+  clients,
+  projects,
   onSubmit,
   onCancel,
 }: {
   todayIso: string
-  editing: InvoiceRecord | null
-  onSubmit: (draft: InvoiceDraft) => void
+  editing: (InvoiceRecord & { discountAmount?: number }) | null
+  clients: InvoiceClientOption[]
+  projects: string[]
+  onSubmit: (draft: InvoiceDraft) => Promise<void>
   onCancel: () => void
 }) {
-  const defaultClient = initialClients[0]
+  const defaultClient = clients[0] ?? { company: 'Brightwater Health', name: 'Naledi Dube', email: 'naledi.dube@brightwater.health' }
   const [clientCompany, setClientCompany] = useState(editing?.clientCompany ?? defaultClient.company)
   const [clientContact, setClientContact] = useState(editing?.clientContact ?? defaultClient.name)
   const [clientEmail, setClientEmail] = useState(editing?.clientEmail ?? defaultClient.email)
-  const [project, setProject] = useState(editing?.project ?? seedProjects[0].name)
+  const [project, setProject] = useState(editing?.project ?? projects[0] ?? 'General Retainer')
   const [issueDate, setIssueDate] = useState(editing?.issueDate ?? todayIso)
-  const [dueDate, setDueDate] = useState(editing?.dueDate ?? '2026-12-26')
+  const [dueDate, setDueDate] = useState(editing?.dueDate ?? todayIso)
   const [status, setStatus] = useState<InvoiceStatus>(editing?.status ?? 'pending')
   const [currency, setCurrency] = useState<CurrencyCode>(editing?.currency ?? 'USD')
   const [taxRate, setTaxRate] = useState(editing?.taxRate ?? 0)
+  const [discountAmount, setDiscountAmount] = useState(editing?.discountAmount ?? 0)
   const [items, setItems] = useState<InvoiceLineItem[]>(editing?.items.length ? editing.items : [blankLine()])
   const [notes, setNotes] = useState(editing?.notes ?? '')
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   const subtotal = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0)
-  const total = Math.round(subtotal * (1 + taxRate / 100))
+  const discounted = Math.max(0, subtotal - (Number(discountAmount) || 0))
+  const total = Math.round(discounted * (1 + (Number(taxRate) || 0) / 100))
 
   function handleClientSelect(companyName: string) {
     setClientCompany(companyName)
-    const match = initialClients.find((c) => c.company === companyName)
+    const match = clients.find((c) => c.company === companyName)
     if (match) {
       setClientContact(match.name)
       setClientEmail(match.email)
     }
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     const cleanItems = items.filter((item) => item.description.trim().length > 0 && item.unitPrice > 0)
-    if (!clientCompany.trim()) {
-      setError('Select a client company.')
+    if (!clientCompany.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clientEmail.trim())) {
+      setError('Select a client with a valid billing email.')
       return
     }
     if (!cleanItems.length) {
@@ -90,20 +102,31 @@ function InvoiceForm({
       setError('Due date cannot be earlier than the issue date.')
       return
     }
-    onSubmit({
-      clientCompany: clientCompany.trim(),
-      clientContact: clientContact.trim(),
-      clientEmail: clientEmail.trim(),
-      project: project.trim() || 'General Retainer',
-      issueDate,
-      dueDate,
-      status,
-      currency,
-      taxRate: Math.max(0, Math.min(50, Number(taxRate) || 0)),
-      items: cleanItems,
-      notes: notes.trim(),
-    })
+    setSaving(true)
+    try {
+      await onSubmit({
+        clientCompany: clientCompany.trim(),
+        clientContact: clientContact.trim(),
+        clientEmail: clientEmail.trim(),
+        project: project.trim() || 'General Retainer',
+        issueDate,
+        dueDate,
+        status,
+        currency,
+        taxRate: Math.max(0, Math.min(50, Number(taxRate) || 0)),
+        discountAmount: Math.max(0, Number(discountAmount) || 0),
+        items: cleanItems,
+        notes: notes.trim(),
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save invoice')
+    } finally {
+      setSaving(false)
+    }
   }
+
+  const companyOptions = Array.from(new Set([clientCompany, ...clients.map((c) => c.company)].filter(Boolean)))
+  const projectOptions = Array.from(new Set([project, ...projects, 'General Retainer'].filter(Boolean)))
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
@@ -124,7 +147,7 @@ function InvoiceForm({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {Array.from(new Set(initialClients.map((c) => c.company))).map((company) => (
+                {companyOptions.map((company) => (
                   <SelectItem key={company} value={company}>
                     {company}
                   </SelectItem>
@@ -142,7 +165,7 @@ function InvoiceForm({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {[...seedProjects.map((p) => p.name), 'General Retainer', 'ESG Discovery Workshop'].map((p) => (
+                {projectOptions.map((p) => (
                   <SelectItem key={p} value={p}>
                     {p}
                   </SelectItem>
@@ -183,7 +206,7 @@ function InvoiceForm({
             </Select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-2">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="inv-currency" className="text-xs font-semibold text-foreground">
                 Currency
@@ -200,6 +223,19 @@ function InvoiceForm({
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="inv-disc" className="text-xs font-semibold text-foreground">
+                Discount
+              </label>
+              <input
+                id="inv-disc"
+                type="number"
+                min={0}
+                value={discountAmount}
+                onChange={(e) => setDiscountAmount(Number(e.target.value) || 0)}
+                className={`${inputClass} tabular-nums`}
+              />
             </div>
             <div className="flex flex-col gap-1.5">
               <label htmlFor="inv-tax" className="text-xs font-semibold text-foreground">
@@ -315,9 +351,10 @@ function InvoiceForm({
         </button>
         <button
           type="submit"
-          className="inline-flex h-10 items-center justify-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-(--shadow-card) hover:bg-primary/90"
+          disabled={saving}
+          className="inline-flex h-10 items-center justify-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-(--shadow-card) hover:bg-primary/90 disabled:opacity-60"
         >
-          {editing ? 'Save invoice' : 'Create invoice'}
+          {saving ? 'Saving…' : editing ? 'Save invoice' : 'Create invoice'}
         </button>
       </DialogFooter>
     </form>
@@ -329,13 +366,17 @@ export function InvoiceFormDialog({
   onOpenChange,
   todayIso,
   editing,
+  clients,
+  projects,
   onSubmit,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   todayIso: string
-  editing: InvoiceRecord | null
-  onSubmit: (draft: InvoiceDraft) => void
+  editing: (InvoiceRecord & { discountAmount?: number }) | null
+  clients: InvoiceClientOption[]
+  projects: string[]
+  onSubmit: (draft: InvoiceDraft) => Promise<void>
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -349,7 +390,7 @@ export function InvoiceFormDialog({
               {editing ? `Edit ${editing.number}` : 'Create invoice'}
             </DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">
-              Prepare line items, currency, tax rate and payment terms.
+              Prepare line items, currency, discount, tax rate and payment terms.
             </DialogDescription>
           </div>
         </DialogHeader>
@@ -358,9 +399,11 @@ export function InvoiceFormDialog({
             key={editing?.id ?? 'new'}
             todayIso={todayIso}
             editing={editing}
+            clients={clients}
+            projects={projects}
             onCancel={() => onOpenChange(false)}
-            onSubmit={(draft) => {
-              onSubmit(draft)
+            onSubmit={async (draft) => {
+              await onSubmit(draft)
               onOpenChange(false)
             }}
           />

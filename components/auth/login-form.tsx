@@ -5,7 +5,8 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
-import { updateDemoSession } from '@/lib/demo-session'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
+import { refreshSession } from '@/lib/client/session'
 import { cn } from '@/lib/utils'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -23,21 +24,22 @@ export function LoginForm() {
   const [errors, setErrors] = useState<{ email?: string; password?: string; form?: string }>({})
   const [success, setSuccess] = useState(false)
   const [signedOutNotice, setSignedOutNotice] = useState(false)
+  const [redirectTo, setRedirectTo] = useState('/overview')
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
-    if (params.get('signedOut') === '1') {
-      setSignedOutNotice(true)
-    }
+    if (params.get('signedOut') === '1') setSignedOutNotice(true)
+    const redir = params.get('redirect')
+    if (redir && redir.startsWith('/')) setRedirectTo(redir)
   }, [])
 
   function fillDemo() {
     setEmail('amara@okaforlane.com')
-    setPassword('BizOS360#Demo')
+    setPassword('Password123!')
     setErrors({})
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (loading || success) return
 
@@ -54,31 +56,28 @@ export function LoginForm() {
     setSignedOutNotice(false)
     setLoading(true)
 
-    const cleanEmail = email.trim().toLowerCase()
-    const isDemoAdmin = cleanEmail === 'amara@okaforlane.com'
-    const derivedName = isDemoAdmin
-      ? 'Amara Okafor'
-      : cleanEmail
-          .split('@')[0]
-          .split(/[._-]+/)
-          .filter(Boolean)
-          .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-          .join(' ') || 'Workspace Member'
-
-    window.setTimeout(() => {
-      updateDemoSession({
-        signedIn: true,
-        email: cleanEmail,
-        fullName: derivedName,
-        rememberMe,
-        verified: true,
+    try {
+      const data = await apiFetch<{ requiresVerification?: boolean; user: { email: string } }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password,
+          rememberMe,
+        }),
       })
-      setLoading(false)
+      await refreshSession(true)
       setSuccess(true)
-      window.setTimeout(() => {
-        router.push('/overview')
-      }, 500)
-    }, 650)
+      if (data.requiresVerification) {
+        router.push(`/verify-email?email=${encodeURIComponent(data.user.email)}`)
+      } else {
+        router.push(redirectTo)
+      }
+    } catch (err) {
+      const msg = err instanceof ApiClientError ? err.message : 'Unable to sign in right now.'
+      setErrors({ form: msg })
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -87,7 +86,7 @@ export function LoginForm() {
         <p className="font-mono text-[11px] font-medium tracking-[0.14em] text-gold-foreground uppercase">Workspace Sign In</p>
         <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">Welcome back</h1>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Sign in to Okafor &amp; Lane Consulting or use the instant demo credentials below.
+          Sign in to your MongoDB-backed workspace or test with the seeded executive account.
         </p>
       </div>
 
@@ -98,7 +97,7 @@ export function LoginForm() {
       >
         <span className="flex items-center gap-2 font-medium text-gold-foreground">
           <Sparkles className="size-4 shrink-0" aria-hidden="true" />
-          Use demo executive account (Amara Okafor)
+          Fill seeded Owner account (amara@okaforlane.com)
         </span>
         <span className="font-mono font-semibold text-foreground">Fill →</span>
       </button>
@@ -108,7 +107,7 @@ export function LoginForm() {
           role="status"
           className="mt-4 flex items-center gap-2 rounded-xl border border-border bg-muted/60 px-3.5 py-2.5 text-xs font-medium text-foreground"
         >
-          You have signed out of your demo session. Sign in anytime to continue.
+          You have been signed out. Sign in again to access your workspace.
         </div>
       ) : null}
 
@@ -128,7 +127,7 @@ export function LoginForm() {
           className="mt-4 flex items-center gap-2 rounded-xl border border-primary/25 bg-secondary px-3.5 py-2.5 text-xs font-semibold text-primary"
         >
           <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-          Signed in! Redirecting to your Overview dashboard…
+          Authenticated! Opening your workspace…
         </div>
       ) : null}
 
@@ -216,7 +215,7 @@ export function LoginForm() {
         <p>
           New to BizOS 360?{' '}
           <Link href="/signup" className="font-semibold text-primary hover:underline">
-            Create a free workspace
+            Create a workspace
           </Link>
         </p>
         <div className="flex items-center justify-center gap-4">

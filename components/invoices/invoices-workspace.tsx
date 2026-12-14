@@ -13,9 +13,8 @@ import {
   Send,
   X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ToastBanner, useToast } from '@/components/shared/toast-banner'
-import { usePersistentState } from '@/lib/use-persistent-state'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,20 +23,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import {
-  formatMoney,
-  initialInvoices,
-  invoiceStatusLabels,
-  invoiceStatuses,
-  invoiceTotal,
-  type InvoiceRecord,
-  type InvoiceStatus,
-} from '@/lib/invoices-data'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
+import { useSession } from '@/lib/client/session'
+import { formatMoney, invoiceStatusLabels, invoiceStatuses, type InvoiceStatus } from '@/lib/invoices-data'
 import { cn } from '@/lib/utils'
-import { InvoiceDetailSheet } from './invoice-detail-sheet'
-import { InvoiceFormDialog, type InvoiceDraft } from './invoice-form-dialog'
-
-const TODAY = '2026-12-12'
+import { InvoiceDetailSheet, type ApiInvoice } from './invoice-detail-sheet'
+import { InvoiceFormDialog, type InvoiceClientOption, type InvoiceDraft } from './invoice-form-dialog'
 
 const statusStyles: Record<InvoiceStatus, { badge: string; dot: string }> = {
   paid: { badge: 'bg-secondary text-primary', dot: 'bg-primary' },
@@ -46,13 +37,19 @@ const statusStyles: Record<InvoiceStatus, { badge: string; dot: string }> = {
   draft: { badge: 'bg-muted text-muted-foreground', dot: 'bg-muted-foreground' },
 }
 
-function toCsv(rows: InvoiceRecord[]) {
+function getAmount(inv: ApiInvoice) {
+  if (typeof inv.total === 'number') return inv.total
+  const sub = inv.items.reduce((s, it) => s + it.quantity * it.unitPrice, 0)
+  return Math.round(Math.max(0, sub - (inv.discountAmount ?? 0)) * (1 + inv.taxRate / 100))
+}
+
+function toCsv(rows: ApiInvoice[]) {
   const header = ['Invoice', 'Client', 'Project', 'Issue Date', 'Due Date', 'Status', 'Currency', 'Total']
   const esc = (v: string) => `"${v.replace(/"/g, '""')}"`
   return [
     header.join(','),
     ...rows.map((r) =>
-      [r.number, r.clientCompany, r.project, r.issueDate, r.dueDate, invoiceStatusLabels[r.status], r.currency, String(invoiceTotal(r))]
+      [r.number, r.clientCompany, r.project, r.issueDate, r.dueDate, invoiceStatusLabels[r.status], r.currency, String(getAmount(r))]
         .map(esc)
         .join(','),
     ),
@@ -60,18 +57,43 @@ function toCsv(rows: InvoiceRecord[]) {
 }
 
 export function InvoicesWorkspace() {
-  const [invoices, setInvoices] = usePersistentState<InvoiceRecord[]>('bizos_invoices_v1', initialInvoices)
+  const session = useSession()
+  const [invoices, setInvoices] = useState<ApiInvoice[]>([])
+  const [clients, setClients] = useState<InvoiceClientOption[]>([])
+  const [projects, setProjects] = useState<string[]>([])
+  const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | InvoiceStatus>('all')
   const [sort, setSort] = useState<'newest' | 'amount' | 'due'>('newest')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [formOpen, setFormOpen] = useState(false)
-  const [editing, setEditing] = useState<InvoiceRecord | null>(null)
+  const [editing, setEditing] = useState<ApiInvoice | null>(null)
   const { message, notify, dismiss } = useToast()
+
+  const canManage = ['Owner', 'Admin', 'Manager'].includes(session.membership?.role || '')
+  const canDelete = ['Owner', 'Admin'].includes(session.membership?.role || '')
+  const todayIso = new Date().toISOString().slice(0, 10)
+
+  useEffect(() => {
+    if (session.loading || !session.authenticated) return
+    setLoading(true)
+    Promise.all([
+      apiFetch<{ invoices: ApiInvoice[] }>('/api/invoices'),
+      apiFetch<{ clients: InvoiceClientOption[] }>('/api/clients'),
+      apiFetch<{ projects: { name: string }[] }>('/api/projects'),
+    ])
+      .then(([invRes, clRes, prRes]) => {
+        setInvoices(invRes.invoices)
+        setClients(clRes.clients)
+        setProjects(prRes.projects.map((p) => p.name))
+      })
+      .catch(() => null)
+      .finally(() => setLoading(false))
+  }, [session.loading, session.authenticated, session.workspace?.id])
 
   const totals = useMemo(() => {
     const sumBy = (status: InvoiceStatus) =>
-      invoices.filter((i) => i.status === status).reduce((s, inv) => s + invoiceTotal(inv), 0)
+      invoices.filter((i) => i.status === status).reduce((s, inv) => s + getAmount(inv), 0)
     const paid = sumBy('paid')
     const pending = sumBy('pending')
     const overdue = sumBy('overdue')
@@ -81,10 +103,7 @@ export function InvoicesWorkspace() {
 
   const counts = useMemo(
     () =>
-      invoices.reduce<Record<string, number>>(
-        (acc, inv) => ({ ...acc, [inv.status]: (acc[inv.status] ?? 0) + 1 }),
-        {},
-      ),
+      invoices.reduce<Record<string, number>>((acc, inv) => ({ ...acc, [inv.status]: (acc[inv.status] ?? 0) + 1 }), {}),
     [invoices],
   )
 
@@ -96,7 +115,7 @@ export function InvoicesWorkspace() {
       return [inv.number, inv.clientCompany, inv.clientContact, inv.project].some((f) => f.toLowerCase().includes(q))
     })
     return [...filtered].sort((a, b) => {
-      if (sort === 'amount') return invoiceTotal(b) - invoiceTotal(a)
+      if (sort === 'amount') return getAmount(b) - getAmount(a)
       if (sort === 'due') return a.dueDate.localeCompare(b.dueDate)
       return b.issueDate.localeCompare(a.issueDate) || b.number.localeCompare(a.number)
     })
@@ -104,65 +123,61 @@ export function InvoicesWorkspace() {
 
   const selectedInvoice = invoices.find((i) => i.id === selectedId) ?? null
 
-  function handleSave(draft: InvoiceDraft) {
+  async function handleSave(draft: InvoiceDraft) {
     if (editing) {
-      setInvoices((prev) => prev.map((inv) => (inv.id === editing.id ? { ...inv, ...draft } : inv)))
-      notify(`${editing.number} updated`)
+      const res = await apiFetch<{ invoice: ApiInvoice }>(`/api/invoices/${editing.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(draft),
+      })
+      setInvoices((prev) => prev.map((inv) => (inv.id === editing.id ? res.invoice : inv)))
+      notify(`${res.invoice.number} updated`)
     } else {
-      const nextNum = Math.max(2400, ...invoices.map((i) => Number(i.number.replace(/\D/g, '')) || 0)) + 1
-      const created: InvoiceRecord = {
-        ...draft,
-        id: `inv-${nextNum}`,
-        number: `INV-${nextNum}`,
-        events: [{ id: `ev-${Date.now()}`, label: 'Invoice created', date: TODAY }],
-      }
-      setInvoices((prev) => [created, ...prev])
-      notify(`${created.number} created for ${created.clientCompany}`)
+      const res = await apiFetch<{ invoice: ApiInvoice }>('/api/invoices', {
+        method: 'POST',
+        body: JSON.stringify(draft),
+      })
+      setInvoices((prev) => [res.invoice, ...prev])
+      notify(`${res.invoice.number} created for ${res.invoice.clientCompany}`)
     }
     setEditing(null)
   }
 
-  function markPaid(id: string) {
-    setInvoices((prev) =>
-      prev.map((inv) =>
-        inv.id === id
-          ? {
-              ...inv,
-              status: 'paid',
-              paidDate: TODAY,
-              events: [
-                { id: `ev-${Date.now()}`, label: `Payment recorded (${formatMoney(invoiceTotal(inv), inv.currency)})`, date: TODAY, method: 'Manual' },
-                ...inv.events,
-              ],
-            }
-          : inv,
-      ),
-    )
-    notify('Payment recorded and ledger updated')
+  async function markPaid(id: string) {
+    try {
+      const res = await apiFetch<{ invoice: ApiInvoice }>(`/api/invoices/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'mark_paid' }),
+      })
+      setInvoices((prev) => prev.map((inv) => (inv.id === id ? res.invoice : inv)))
+      notify(`Payment recorded for ${res.invoice.number}`)
+    } catch (err) {
+      notify(err instanceof ApiClientError ? err.message : 'Unable to record payment')
+    }
   }
 
-  function sendReminder(id: string) {
-    const target = invoices.find((i) => i.id === id)
-    if (!target) return
-    setInvoices((prev) =>
-      prev.map((inv) =>
-        inv.id === id
-          ? {
-              ...inv,
-              reminderSentAt: TODAY,
-              events: [{ id: `ev-${Date.now()}`, label: `Reminder sent to ${inv.clientEmail}`, date: TODAY }, ...inv.events],
-            }
-          : inv,
-      ),
-    )
-    notify(`Payment reminder sent to ${target.clientCompany}`)
+  async function sendReminder(id: string) {
+    try {
+      const res = await apiFetch<{ invoice: ApiInvoice }>(`/api/invoices/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'send_reminder' }),
+      })
+      setInvoices((prev) => prev.map((inv) => (inv.id === id ? res.invoice : inv)))
+      notify(`Payment reminder logged for ${res.invoice.clientCompany}`)
+    } catch (err) {
+      notify(err instanceof ApiClientError ? err.message : 'Unable to log reminder')
+    }
   }
 
-  function deleteInvoice(id: string) {
-    const target = invoices.find((i) => i.id === id)
-    setInvoices((prev) => prev.filter((inv) => inv.id !== id))
-    setSelectedId(null)
-    if (target) notify(`${target.number} removed`)
+  async function deleteInvoice(id: string) {
+    try {
+      const target = invoices.find((i) => i.id === id)
+      await apiFetch(`/api/invoices/${id}`, { method: 'DELETE' })
+      setInvoices((prev) => prev.filter((inv) => inv.id !== id))
+      setSelectedId(null)
+      if (target) notify(`${target.number} deleted`)
+    } catch (err) {
+      notify(err instanceof ApiClientError ? err.message : 'Unable to delete invoice')
+    }
   }
 
   function exportCsv() {
@@ -170,7 +185,7 @@ export function InvoicesWorkspace() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `bizos-invoices-${TODAY}.csv`
+    link.download = `bizos-invoices-${todayIso}.csv`
     link.click()
     URL.revokeObjectURL(url)
     notify(`Exported ${visible.length} invoices`)
@@ -180,12 +195,12 @@ export function InvoicesWorkspace() {
     <>
       <section className="reveal flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
         <div className="flex flex-col gap-2">
-          <p className="font-mono text-[11px] tracking-[0.14em] text-gold-foreground uppercase">Finance & Billing</p>
+          <p className="font-mono text-[11px] tracking-[0.14em] text-gold-foreground uppercase">Finance &amp; Billing</p>
           <h2 className="text-[28px] leading-tight font-semibold tracking-tight text-foreground md:text-[32px]">
             Invoices &amp; Payments
           </h2>
           <p className="max-w-xl text-[15px] leading-relaxed text-muted-foreground">
-            Track client billing, payment collections, multi-currency retainers and overdue reminders.
+            Track client billing, payment collections, multi-currency retainers and PDF invoices.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -197,50 +212,28 @@ export function InvoicesWorkspace() {
             <Download className="size-4" strokeWidth={1.75} aria-hidden="true" />
             Export CSV
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null)
-              setFormOpen(true)
-            }}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-(--shadow-lift) transition-all hover:-translate-y-px hover:bg-primary/90"
-          >
-            <Plus className="size-4" aria-hidden="true" />
-            New invoice
-          </button>
+          {canManage ? (
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null)
+                setFormOpen(true)
+              }}
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-(--shadow-lift) transition-all hover:-translate-y-px hover:bg-primary/90"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              New invoice
+            </button>
+          ) : null}
         </div>
       </section>
 
       <section aria-label="Billing summary" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          {
-            label: 'Total Billed',
-            value: formatMoney(totals.billed),
-            hint: `${totals.rate}% collection rate`,
-            icon: ReceiptText,
-            tone: 'bg-secondary text-primary',
-          },
-          {
-            label: 'Collected (Paid)',
-            value: formatMoney(totals.paid),
-            hint: `${counts.paid ?? 0} settled invoices`,
-            icon: CheckCircle2,
-            tone: 'bg-secondary text-primary',
-          },
-          {
-            label: 'Pending',
-            value: formatMoney(totals.pending),
-            hint: `${counts.pending ?? 0} awaiting payment`,
-            icon: Clock3,
-            tone: 'bg-gold-soft text-gold-foreground',
-          },
-          {
-            label: 'Overdue',
-            value: formatMoney(totals.overdue),
-            hint: `${counts.overdue ?? 0} past due date`,
-            icon: AlertTriangle,
-            tone: 'bg-destructive/10 text-destructive',
-          },
+          { label: 'Total Billed', value: formatMoney(totals.billed), hint: `${totals.rate}% collection rate`, icon: ReceiptText, tone: 'bg-secondary text-primary' },
+          { label: 'Collected (Paid)', value: formatMoney(totals.paid), hint: `${counts.paid ?? 0} settled invoices`, icon: CheckCircle2, tone: 'bg-secondary text-primary' },
+          { label: 'Pending', value: formatMoney(totals.pending), hint: `${counts.pending ?? 0} awaiting payment`, icon: Clock3, tone: 'bg-gold-soft text-gold-foreground' },
+          { label: 'Overdue', value: formatMoney(totals.overdue), hint: `${counts.overdue ?? 0} past due date`, icon: AlertTriangle, tone: 'bg-destructive/10 text-destructive' },
         ].map((card, idx) => {
           const Icon = card.icon
           return (
@@ -262,7 +255,7 @@ export function InvoicesWorkspace() {
         })}
       </section>
 
-      <section className="reveal flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-(--shadow-card)" style={{ animationDelay: '220ms' }}>
+      <section className="reveal flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-(--shadow-card)">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
           <div className="relative flex-1">
             <label htmlFor="invoice-search" className="sr-only">
@@ -333,8 +326,10 @@ export function InvoicesWorkspace() {
         </div>
       </section>
 
-      <section className="reveal overflow-hidden rounded-2xl border border-border bg-card shadow-(--shadow-card)" style={{ animationDelay: '280ms' }}>
-        {visible.length === 0 ? (
+      <section className="reveal overflow-hidden rounded-2xl border border-border bg-card shadow-(--shadow-card)">
+        {loading ? (
+          <div className="h-52 animate-pulse bg-muted/40" />
+        ) : visible.length === 0 ? (
           <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
             <ReceiptText className="size-8 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
             <p className="text-sm font-semibold text-foreground">No invoices match your filter</p>
@@ -355,7 +350,7 @@ export function InvoicesWorkspace() {
               <thead>
                 <tr className="border-b border-border bg-muted/50 font-mono text-[10px] font-medium tracking-[0.12em] text-muted-foreground uppercase">
                   <th className="py-3 pr-4 pl-5">Invoice</th>
-                  <th className="px-4 py-3">Client & Project</th>
+                  <th className="px-4 py-3">Client &amp; Project</th>
                   <th className="px-4 py-3">Issued</th>
                   <th className="px-4 py-3">Due</th>
                   <th className="px-4 py-3">Status</th>
@@ -390,7 +385,7 @@ export function InvoicesWorkspace() {
                         </span>
                       </td>
                       <td className="px-4 py-3.5 text-right font-mono font-semibold text-foreground tabular-nums">
-                        {formatMoney(invoiceTotal(inv), inv.currency)}
+                        {formatMoney(getAmount(inv), inv.currency)}
                       </td>
                       <td className="py-3.5 pr-4 text-right" onClick={(e) => e.stopPropagation()}>
                         <DropdownMenu>
@@ -402,30 +397,40 @@ export function InvoicesWorkspace() {
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="w-48 rounded-xl p-1.5">
                             <DropdownMenuItem onClick={() => setSelectedId(inv.id)}>View details</DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => {
-                                setEditing(inv)
-                                setFormOpen(true)
-                              }}
-                            >
-                              Edit invoice
+                            <DropdownMenuItem render={<a href={`/api/invoices/${inv.id}/pdf`} download={`${inv.number}.pdf`} />}>
+                              <Download aria-hidden="true" />
+                              Download PDF
                             </DropdownMenuItem>
-                            {inv.status !== 'paid' ? (
+                            {canManage ? (
+                              <DropdownMenuItem
+                                onClick={() => {
+                                  setEditing(inv)
+                                  setFormOpen(true)
+                                }}
+                              >
+                                Edit invoice
+                              </DropdownMenuItem>
+                            ) : null}
+                            {canManage && inv.status !== 'paid' ? (
                               <DropdownMenuItem onClick={() => markPaid(inv.id)}>
                                 <CheckCircle2 aria-hidden="true" />
                                 Record payment
                               </DropdownMenuItem>
                             ) : null}
-                            {(inv.status === 'pending' || inv.status === 'overdue') ? (
+                            {canManage && (inv.status === 'pending' || inv.status === 'overdue') ? (
                               <DropdownMenuItem onClick={() => sendReminder(inv.id)}>
                                 <Send aria-hidden="true" />
                                 Send reminder
                               </DropdownMenuItem>
                             ) : null}
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem variant="destructive" onClick={() => deleteInvoice(inv.id)}>
-                              Delete invoice
-                            </DropdownMenuItem>
+                            {canDelete ? (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem variant="destructive" onClick={() => deleteInvoice(inv.id)}>
+                                  Delete invoice
+                                </DropdownMenuItem>
+                              </>
+                            ) : null}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </td>
@@ -438,9 +443,19 @@ export function InvoicesWorkspace() {
         )}
       </section>
 
-      <InvoiceFormDialog open={formOpen} onOpenChange={setFormOpen} todayIso={TODAY} editing={editing} onSubmit={handleSave} />
+      <InvoiceFormDialog
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        todayIso={todayIso}
+        editing={editing}
+        clients={clients}
+        projects={projects}
+        onSubmit={handleSave}
+      />
       <InvoiceDetailSheet
         invoice={selectedInvoice}
+        canEdit={canManage}
+        canDelete={canDelete}
         onOpenChange={(open) => !open && setSelectedId(null)}
         onEdit={(inv) => {
           setSelectedId(null)

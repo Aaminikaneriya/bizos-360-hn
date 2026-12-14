@@ -1,27 +1,35 @@
 'use client'
 
-import { Clock, FolderKanban, Mail, MapPin, PencilLine, Phone } from 'lucide-react'
+import { Clock, Mail, MapPin, PencilLine, Phone, Shield, Trash2 } from 'lucide-react'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { memberStatuses, type MemberStatus, type TeamMember } from '@/lib/team-data'
+import { memberStatuses, type MemberStatus } from '@/lib/team-data'
 import { cn } from '@/lib/utils'
+import type { ApiTeamMember } from './member-form-dialog'
 
-const statusStyles: Record<MemberStatus, string> = {
+const statusStyles: Record<string, string> = {
   Active: 'bg-secondary text-primary',
   Remote: 'bg-muted text-foreground',
   'On Leave': 'bg-gold-soft text-gold-foreground',
+  Invited: 'bg-gold-soft text-gold-foreground',
 }
 
 export function MemberDetailSheet({
   member,
+  canEdit,
+  canDelete,
   onOpenChange,
   onEdit,
   onStatusChange,
+  onRemove,
 }: {
-  member: TeamMember | null
+  member: ApiTeamMember | null
+  canEdit: boolean
+  canDelete: boolean
   onOpenChange: (open: boolean) => void
-  onEdit: (member: TeamMember) => void
+  onEdit: (member: ApiTeamMember) => void
   onStatusChange: (id: string, status: MemberStatus) => void
+  onRemove: (id: string) => void
 }) {
   const utilization = member ? Math.round((member.allocatedHours / Math.max(1, member.capacityHours)) * 100) : 0
 
@@ -41,17 +49,23 @@ export function MemberDetailSheet({
                     {member.role} · {member.department}
                   </SheetDescription>
                   <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-semibold', statusStyles[member.status])}>
+                    <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-semibold', statusStyles[member.status] || statusStyles.Active)}>
                       {member.status}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onEdit(member)}
-                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-primary hover:bg-secondary"
-                    >
-                      <PencilLine className="size-3.5" aria-hidden="true" />
-                      Edit profile
-                    </button>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 font-mono text-[11px] font-semibold text-foreground">
+                      <Shield className="size-3 text-primary" aria-hidden="true" />
+                      {member.workspaceRole}
+                    </span>
+                    {canEdit ? (
+                      <button
+                        type="button"
+                        onClick={() => onEdit(member)}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-primary hover:bg-secondary"
+                      >
+                        <PencilLine className="size-3.5" aria-hidden="true" />
+                        Edit
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -75,26 +89,28 @@ export function MemberDetailSheet({
                 </div>
               </div>
 
-              <section className="flex flex-col gap-2">
-                <label htmlFor="member-status-select" className="font-mono text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
-                  Update Availability
-                </label>
-                <Select value={member.status} onValueChange={(v) => v && onStatusChange(member.id, v as MemberStatus)}>
-                  <SelectTrigger id="member-status-select" className="h-10! w-full bg-card">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {memberStatuses.map((s) => (
-                      <SelectItem key={s} value={s}>
-                        {s}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </section>
+              {canEdit ? (
+                <section className="flex flex-col gap-2">
+                  <label htmlFor="member-status-select" className="font-mono text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
+                    Update Availability
+                  </label>
+                  <Select value={member.status} onValueChange={(v) => v && onStatusChange(member.id, v as MemberStatus)}>
+                    <SelectTrigger id="member-status-select" className="h-10! w-full bg-card">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {memberStatuses.map((s) => (
+                        <SelectItem key={s} value={s}>
+                          {s}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </section>
+              ) : null}
 
               <section className="flex flex-col gap-2">
-                <h3 className="font-mono text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">Contact & Region</h3>
+                <h3 className="font-mono text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">Contact &amp; Region</h3>
                 <ul className="divide-y divide-border rounded-xl border border-border px-4">
                   <li className="flex items-center gap-3 py-3 text-sm">
                     <Mail className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -118,34 +134,33 @@ export function MemberDetailSheet({
               </section>
 
               <section className="flex flex-col gap-2">
-                <h3 className="font-mono text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
-                  Assigned Projects
-                </h3>
-                {member.projects.length ? (
-                  <ul className="flex flex-col gap-2">
-                    {member.projects.map((proj) => (
-                      <li key={proj} className="flex items-center gap-2.5 rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm font-medium text-foreground">
-                        <FolderKanban className="size-4 text-primary" aria-hidden="true" />
-                        {proj}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-muted-foreground">No active projects assigned.</p>
-                )}
-              </section>
-
-              <section className="flex flex-col gap-2">
                 <h3 className="font-mono text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">Core Skills</h3>
                 <div className="flex flex-wrap gap-1.5">
-                  {member.skills.map((skill) => (
-                    <span key={skill} className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground">
-                      {skill}
-                    </span>
-                  ))}
+                  {member.skills.length ? (
+                    member.skills.map((skill) => (
+                      <span key={skill} className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground">
+                        {skill}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-xs text-muted-foreground">No skills listed yet.</span>
+                  )}
                 </div>
               </section>
             </div>
+
+            {canDelete && member.workspaceRole !== 'Owner' ? (
+              <footer className="border-t border-border bg-muted/40 px-6 py-3">
+                <button
+                  type="button"
+                  onClick={() => onRemove(member.id)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-destructive hover:bg-destructive/10"
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  Remove from workspace
+                </button>
+              </footer>
+            ) : null}
           </>
         ) : null}
       </SheetContent>

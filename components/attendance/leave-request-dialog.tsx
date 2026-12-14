@@ -1,15 +1,19 @@
 'use client'
 
 import { CalendarPlus } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { leaveTypes, type LeaveType } from '@/lib/attendance-data'
-import { initialTeam } from '@/lib/team-data'
+
+export type LeaveMemberOption = {
+  id: string
+  name: string
+}
 
 export type LeaveDraft = {
-  memberId: string
-  type: LeaveType
+  membershipId: string
+  leaveType: LeaveType
   startDate: string
   endDate: string
   days: number
@@ -27,20 +31,36 @@ function countDays(start: string, end: string) {
 export function LeaveRequestDialog({
   open,
   onOpenChange,
+  members,
+  defaultMemberId,
+  canSelectMember = true,
+  submitting = false,
   onSubmit,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onSubmit: (draft: LeaveDraft) => void
+  members: LeaveMemberOption[]
+  defaultMemberId?: string
+  canSelectMember?: boolean
+  submitting?: boolean
+  onSubmit: (draft: LeaveDraft) => Promise<void> | void
 }) {
-  const [memberId, setMemberId] = useState('ao')
-  const [type, setType] = useState<LeaveType>('Annual')
-  const [startDate, setStartDate] = useState('2026-12-22')
-  const [endDate, setEndDate] = useState('2026-12-24')
+  const fallbackId = defaultMemberId || members[0]?.id || ''
+  const [membershipId, setMembershipId] = useState(fallbackId)
+  const [leaveType, setLeaveType] = useState<LeaveType>('Annual')
+  const [startDate, setStartDate] = useState(() => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10))
+  const [endDate, setEndDate] = useState(() => new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10))
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
 
-  function handleSubmit(e: React.FormEvent) {
+  useEffect(() => {
+    if (open) {
+      setMembershipId(defaultMemberId || members[0]?.id || '')
+      setError('')
+    }
+  }, [open, defaultMemberId, members])
+
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!startDate || !endDate || endDate < startDate) {
       setError('End date must be on or after the start date.')
@@ -50,17 +70,21 @@ export function LeaveRequestDialog({
       setError('Add a short note or handover context.')
       return
     }
-    onSubmit({
-      memberId,
-      type,
-      startDate,
-      endDate,
-      days: countDays(startDate, endDate),
-      reason: reason.trim(),
-    })
-    setReason('')
-    setError('')
-    onOpenChange(false)
+    try {
+      await onSubmit({
+        membershipId,
+        leaveType,
+        startDate,
+        endDate,
+        days: countDays(startDate, endDate),
+        reason: reason.trim(),
+      })
+      setReason('')
+      setError('')
+      onOpenChange(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to submit leave request.')
+    }
   }
 
   return (
@@ -90,12 +114,16 @@ export function LeaveRequestDialog({
               <label htmlFor="lr-member" className="text-xs font-semibold text-foreground">
                 Team member
               </label>
-              <Select value={memberId} onValueChange={(v) => v && setMemberId(v)}>
+              <Select
+                value={membershipId}
+                onValueChange={(v) => v && setMembershipId(v)}
+                disabled={!canSelectMember}
+              >
                 <SelectTrigger id="lr-member" className="h-10! w-full bg-card">
-                  <SelectValue />
+                  <SelectValue placeholder="Select member" />
                 </SelectTrigger>
                 <SelectContent>
-                  {initialTeam.map((m) => (
+                  {members.map((m) => (
                     <SelectItem key={m.id} value={m.id}>
                       {m.name}
                     </SelectItem>
@@ -108,7 +136,7 @@ export function LeaveRequestDialog({
               <label htmlFor="lr-type" className="text-xs font-semibold text-foreground">
                 Leave type
               </label>
-              <Select value={type} onValueChange={(v) => v && setType(v as LeaveType)}>
+              <Select value={leaveType} onValueChange={(v) => v && setLeaveType(v as LeaveType)}>
                 <SelectTrigger id="lr-type" className="h-10! w-full bg-card">
                   <SelectValue />
                 </SelectTrigger>
@@ -139,7 +167,7 @@ export function LeaveRequestDialog({
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="lr-reason" className="text-xs font-semibold text-foreground">
-              Reason & handover note
+              Reason &amp; handover note
             </label>
             <textarea
               id="lr-reason"
@@ -164,9 +192,12 @@ export function LeaveRequestDialog({
             </button>
             <button
               type="submit"
-              className="inline-flex h-10 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-(--shadow-card) hover:bg-primary/90"
+              disabled={submitting}
+              className="inline-flex h-10 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-(--shadow-card) hover:bg-primary/90 disabled:opacity-60"
             >
-              Submit request ({startDate && endDate && endDate >= startDate ? countDays(startDate, endDate) : 0}d)
+              {submitting
+                ? 'Submitting…'
+                : `Submit request (${startDate && endDate && endDate >= startDate ? countDays(startDate, endDate) : 0}d)`}
             </button>
           </DialogFooter>
         </form>

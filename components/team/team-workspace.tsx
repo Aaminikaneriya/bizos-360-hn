@@ -1,32 +1,47 @@
 'use client'
 
 import { CalendarOff, Globe2, LayoutGrid, List, Search, UserCheck, UserPlus, Users, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ToastBanner, useToast } from '@/components/shared/toast-banner'
-import { usePersistentState } from '@/lib/use-persistent-state'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { initials } from '@/lib/crm-data'
-import { departments, initialTeam, memberStatuses, type MemberStatus, type TeamMember } from '@/lib/team-data'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
+import { useSession } from '@/lib/client/session'
+import { departments, memberStatuses, type MemberStatus } from '@/lib/team-data'
 import { cn } from '@/lib/utils'
 import { MemberDetailSheet } from './member-detail-sheet'
-import { MemberFormDialog, type TeamMemberDraft } from './member-form-dialog'
+import { MemberFormDialog, type ApiTeamMember, type TeamMemberDraft } from './member-form-dialog'
 
-const statusStyles: Record<MemberStatus, string> = {
+const statusStyles: Record<string, string> = {
   Active: 'bg-secondary text-primary',
   Remote: 'bg-muted text-foreground',
   'On Leave': 'bg-gold-soft text-gold-foreground',
+  Invited: 'bg-gold-soft text-gold-foreground',
 }
 
 export function TeamWorkspace() {
-  const [team, setTeam] = usePersistentState<TeamMember[]>('bizos_team_v1', initialTeam)
+  const session = useSession()
+  const [team, setTeam] = useState<ApiTeamMember[]>([])
+  const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [departmentFilter, setDepartmentFilter] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [view, setView] = useState<'grid' | 'list'>('grid')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [formOpen, setFormOpen] = useState(false)
-  const [editing, setEditing] = useState<TeamMember | null>(null)
+  const [editing, setEditing] = useState<ApiTeamMember | null>(null)
   const { message, notify, dismiss } = useToast()
+
+  const isAdmin = ['Owner', 'Admin'].includes(session.membership?.role || '')
+  const canEdit = ['Owner', 'Admin', 'Manager'].includes(session.membership?.role || '')
+
+  useEffect(() => {
+    if (session.loading || !session.authenticated) return
+    setLoading(true)
+    apiFetch<{ members: ApiTeamMember[] }>('/api/team')
+      .then((res) => setTeam(res.members))
+      .catch(() => null)
+      .finally(() => setLoading(false))
+  }, [session.loading, session.authenticated, session.workspace?.id])
 
   const stats = useMemo(() => {
     const activeCount = team.filter((m) => m.status === 'Active').length
@@ -44,58 +59,92 @@ export function TeamWorkspace() {
       if (departmentFilter !== 'all' && m.department !== departmentFilter) return false
       if (statusFilter !== 'all' && m.status !== statusFilter) return false
       if (!q) return true
-      return [m.name, m.role, m.department, m.location, ...m.skills].some((f) => f.toLowerCase().includes(q))
+      return [m.name, m.role, m.department, m.location, m.workspaceRole, ...m.skills].some((f) => f.toLowerCase().includes(q))
     })
   }, [team, query, departmentFilter, statusFilter])
 
   const selectedMember = team.find((m) => m.id === selectedId) ?? null
 
-  function handleSave(draft: TeamMemberDraft) {
+  async function handleSave(draft: TeamMemberDraft) {
     if (editing) {
-      setTeam((prev) =>
-        prev.map((m) => (m.id === editing.id ? { ...m, ...draft, initials: initials(draft.name) } : m)),
-      )
-      notify(`${draft.name} profile updated`)
-    } else {
-      const created: TeamMember = {
-        ...draft,
-        id: `m-${Date.now()}`,
-        initials: initials(draft.name),
-        joinedAt: '2026-12-12',
-        projects: [],
+      const payload = {
+        name: draft.name,
+        jobTitle: draft.jobTitle,
+        department: draft.department,
+        phone: draft.phone,
+        location: draft.location,
+        timezone: draft.timezone,
+        status: draft.status,
+        capacityHours: draft.capacityHours,
+        allocatedHours: draft.allocatedHours,
+        billableRate: draft.billableRate,
+        skills: draft.skills,
+        ...(isAdmin && editing.workspaceRole !== 'Owner' ? { role: draft.role } : {}),
       }
-      setTeam((prev) => [created, ...prev])
-      notify(`Invitation sent to ${draft.name}`)
+      const res = await apiFetch<{ member: ApiTeamMember }>(`/api/team/${editing.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      })
+      setTeam((prev) => prev.map((m) => (m.id === editing.id ? res.member : m)))
+      notify(`${res.member.name} updated`)
+    } else {
+      const res = await apiFetch<{ member: ApiTeamMember }>('/api/team', {
+        method: 'POST',
+        body: JSON.stringify(draft),
+      })
+      setTeam((prev) => [...prev, res.member])
+      notify(`Added ${res.member.name} to workspace`)
     }
     setEditing(null)
   }
 
-  function handleStatusChange(id: string, status: MemberStatus) {
-    setTeam((prev) => prev.map((m) => (m.id === id ? { ...m, status } : m)))
-    notify(`Availability updated to ${status}`)
+  async function handleStatusChange(id: string, status: MemberStatus) {
+    try {
+      const res = await apiFetch<{ member: ApiTeamMember }>(`/api/team/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      })
+      setTeam((prev) => prev.map((m) => (m.id === id ? res.member : m)))
+      notify(`Availability updated to ${status}`)
+    } catch (err) {
+      notify(err instanceof ApiClientError ? err.message : 'Unable to update status')
+    }
+  }
+
+  async function handleRemove(id: string) {
+    try {
+      await apiFetch(`/api/team/${id}`, { method: 'DELETE' })
+      setTeam((prev) => prev.filter((m) => m.id !== id))
+      setSelectedId(null)
+      notify('Member removed from workspace')
+    } catch (err) {
+      notify(err instanceof ApiClientError ? err.message : 'Unable to remove member')
+    }
   }
 
   return (
     <>
       <section className="reveal flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
         <div className="flex flex-col gap-2">
-          <p className="font-mono text-[11px] tracking-[0.14em] text-gold-foreground uppercase">People & Capacity</p>
+          <p className="font-mono text-[11px] tracking-[0.14em] text-gold-foreground uppercase">People &amp; Capacity</p>
           <h2 className="text-[28px] leading-tight font-semibold tracking-tight text-foreground md:text-[32px]">Team</h2>
           <p className="max-w-xl text-[15px] leading-relaxed text-muted-foreground">
-            Manage global team members, regional timezones, billable utilization and project staffing.
+            Manage workspace members, RBAC roles, regional timezones and billable utilization.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setEditing(null)
-            setFormOpen(true)
-          }}
-          className="inline-flex h-10 items-center gap-2 self-start rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-(--shadow-lift) transition-all hover:-translate-y-px hover:bg-primary/90 md:self-auto"
-        >
-          <UserPlus className="size-4" aria-hidden="true" />
-          Invite member
-        </button>
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(null)
+              setFormOpen(true)
+            }}
+            className="inline-flex h-10 items-center gap-2 self-start rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-(--shadow-lift) transition-all hover:-translate-y-px hover:bg-primary/90 md:self-auto"
+          >
+            <UserPlus className="size-4" aria-hidden="true" />
+            Invite member
+          </button>
+        ) : null}
       </section>
 
       <section aria-label="Team metrics" className="grid grid-cols-2 gap-4 xl:grid-cols-4">
@@ -131,7 +180,7 @@ export function TeamWorkspace() {
         })}
       </section>
 
-      <section className="reveal flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-(--shadow-card)" style={{ animationDelay: '220ms' }}>
+      <section className="reveal flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-(--shadow-card)">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
           <div className="relative flex-1">
             <label htmlFor="team-search" className="sr-only">
@@ -179,7 +228,7 @@ export function TeamWorkspace() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All statuses</SelectItem>
-                {memberStatuses.map((s) => (
+                {[...memberStatuses, 'Invited'].map((s) => (
                   <SelectItem key={s} value={s}>
                     {s}
                   </SelectItem>
@@ -217,32 +266,22 @@ export function TeamWorkspace() {
         </div>
       </section>
 
-      {visible.length === 0 ? (
+      {loading ? (
+        <div className="h-56 animate-pulse rounded-2xl border border-border bg-card" />
+      ) : visible.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-border bg-card px-6 py-16 text-center">
           <Users className="size-8 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
           <p className="text-sm font-semibold text-foreground">No team members match your filters</p>
-          <button
-            type="button"
-            onClick={() => {
-              setQuery('')
-              setDepartmentFilter('all')
-              setStatusFilter('all')
-            }}
-            className="mt-1 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-primary hover:bg-secondary"
-          >
-            Reset filters
-          </button>
         </div>
       ) : view === 'grid' ? (
         <section aria-label="Team directory" className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
-          {visible.map((m, idx) => {
+          {visible.map((m) => {
             const util = Math.round((m.allocatedHours / Math.max(1, m.capacityHours)) * 100)
             return (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => setSelectedId(m.id)}
-                style={{ animationDelay: `${260 + Math.min(idx, 8) * 35}ms` }}
                 className="reveal group flex flex-col gap-4 rounded-2xl border border-border bg-card p-5 text-left shadow-(--shadow-card) transition-all duration-300 hover:-translate-y-0.5 hover:border-primary/25 hover:shadow-(--shadow-lift)"
               >
                 <div className="flex items-start justify-between gap-3">
@@ -255,17 +294,18 @@ export function TeamWorkspace() {
                       <p className="truncate text-xs text-muted-foreground">{m.role}</p>
                     </div>
                   </div>
-                  <span className={cn('shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold', statusStyles[m.status])}>
+                  <span className={cn('shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold', statusStyles[m.status] || statusStyles.Active)}>
                     {m.status}
                   </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <span className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground">{m.department}</span>
+                  <span className="rounded-md bg-secondary px-2 py-0.5 font-mono text-[10px] font-semibold text-primary">
+                    {m.workspaceRole}
+                  </span>
                   <span>·</span>
                   <span>{m.location}</span>
-                  <span>·</span>
-                  <span className="font-mono text-[11px]">{m.timezone}</span>
                 </div>
 
                 <div className="flex flex-col gap-1.5">
@@ -276,19 +316,8 @@ export function TeamWorkspace() {
                     </span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      className={cn('h-full rounded-full', util >= 95 ? 'bg-gold' : 'bg-primary')}
-                      style={{ width: `${Math.min(100, util)}%` }}
-                    />
+                    <div className={cn('h-full rounded-full', util >= 95 ? 'bg-gold' : 'bg-primary')} style={{ width: `${Math.min(100, util)}%` }} />
                   </div>
-                </div>
-
-                <div className="mt-auto flex flex-wrap gap-1.5 border-t border-border pt-3">
-                  {m.skills.slice(0, 3).map((sk) => (
-                    <span key={sk} className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground">
-                      {sk}
-                    </span>
-                  ))}
                 </div>
               </button>
             )
@@ -301,8 +330,8 @@ export function TeamWorkspace() {
               <thead>
                 <tr className="border-b border-border bg-muted/50 font-mono text-[10px] font-medium tracking-[0.12em] text-muted-foreground uppercase">
                   <th className="py-3 pr-4 pl-5">Member</th>
+                  <th className="px-4 py-3">Role</th>
                   <th className="px-4 py-3">Department</th>
-                  <th className="px-4 py-3">Region</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Utilization</th>
                   <th className="py-3 pr-5 text-right">Rate</th>
@@ -312,11 +341,7 @@ export function TeamWorkspace() {
                 {visible.map((m) => {
                   const util = Math.round((m.allocatedHours / Math.max(1, m.capacityHours)) * 100)
                   return (
-                    <tr
-                      key={m.id}
-                      onClick={() => setSelectedId(m.id)}
-                      className="cursor-pointer transition-colors hover:bg-secondary/40"
-                    >
+                    <tr key={m.id} onClick={() => setSelectedId(m.id)} className="cursor-pointer transition-colors hover:bg-secondary/40">
                       <td className="py-3.5 pr-4 pl-5">
                         <div className="flex items-center gap-3">
                           <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-primary">
@@ -328,12 +353,10 @@ export function TeamWorkspace() {
                           </div>
                         </div>
                       </td>
+                      <td className="px-4 py-3.5 font-mono text-xs font-semibold text-primary">{m.workspaceRole}</td>
                       <td className="px-4 py-3.5 text-foreground">{m.department}</td>
-                      <td className="px-4 py-3.5 text-xs text-muted-foreground">
-                        {m.location} · <span className="font-mono">{m.timezone}</span>
-                      </td>
                       <td className="px-4 py-3.5">
-                        <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-semibold', statusStyles[m.status])}>
+                        <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-semibold', statusStyles[m.status] || statusStyles.Active)}>
                           {m.status}
                         </span>
                       </td>
@@ -355,6 +378,8 @@ export function TeamWorkspace() {
       <MemberFormDialog open={formOpen} onOpenChange={setFormOpen} editing={editing} onSubmit={handleSave} />
       <MemberDetailSheet
         member={selectedMember}
+        canEdit={canEdit}
+        canDelete={isAdmin}
         onOpenChange={(open) => !open && setSelectedId(null)}
         onEdit={(m) => {
           setSelectedId(null)
@@ -362,6 +387,7 @@ export function TeamWorkspace() {
           setFormOpen(true)
         }}
         onStatusChange={handleStatusChange}
+        onRemove={handleRemove}
       />
       <ToastBanner message={message} onDismiss={dismiss} />
     </>
