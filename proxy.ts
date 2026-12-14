@@ -14,6 +14,7 @@ const PROTECTED_PREFIXES = [
   '/announcements',
   '/settings',
   '/checkout',
+  '/onboarding',
 ]
 
 export async function proxy(request: NextRequest) {
@@ -52,5 +53,6 @@ export const config = {
     '/announcements/:path*',
     '/settings/:path*',
     '/checkout/:path*',
+    '/onboarding/:path*',
   ],
 }

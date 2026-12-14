@@ -57,7 +57,12 @@ export function LoginForm() {
     setLoading(true)
 
     try {
-      const data = await apiFetch<{ requiresVerification?: boolean; user: { email: string } }>('/api/auth/login', {
+      const data = await apiFetch<{
+        requiresVerification?: boolean
+        user: { email: string }
+        workspace: { onboardingCompleted?: boolean }
+        membership: { role: string }
+      }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({
           email: email.trim().toLowerCase(),
@@ -69,6 +74,11 @@ export function LoginForm() {
       setSuccess(true)
       if (data.requiresVerification) {
         router.push(`/verify-email?email=${encodeURIComponent(data.user.email)}`)
+      } else if (
+        data.workspace.onboardingCompleted === false &&
+        (data.membership.role === 'Owner' || data.membership.role === 'Admin')
+      ) {
+        router.push('/onboarding')
       } else {
         router.push(redirectTo)
       }

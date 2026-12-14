@@ -26,6 +26,9 @@ export type SessionWorkspace = {
   address?: string
   logoUrl?: string
   defaultInviteRole?: 'Admin' | 'Manager' | 'Employee'
+  industry?: string
+  teamSize?: string
+  onboardingCompleted?: boolean
   locale?: {
     currency: string
     language: string

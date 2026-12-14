@@ -81,6 +81,7 @@ export async function POST(request: Request) {
       ownerId: user._id,
       legalName: parsed.company,
       billingEmail: parsed.email,
+      onboardingCompleted: false,
     })
 
     user.activeWorkspaceId = workspace._id

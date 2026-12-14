@@ -91,6 +91,7 @@ export async function POST(request: Request) {
         id: workspace._id.toString(),
         name: workspace.name,
         slug: workspace.slug,
+        onboardingCompleted: workspace.onboardingCompleted !== false,
       },
       membership: {
         id: membership._id.toString(),

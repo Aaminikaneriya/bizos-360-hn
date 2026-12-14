@@ -49,7 +49,7 @@ export function VerifyEmailForm() {
       })
       await refreshSession(true)
       setVerified(true)
-      router.push('/overview')
+      router.push('/onboarding')
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Verification failed.')
     } finally {
@@ -72,7 +72,7 @@ export function VerifyEmailForm() {
       })
       if (res.alreadyVerified) {
         await refreshSession(true)
-        router.push('/overview')
+        router.push('/onboarding')
         return
       }
       if (res.emailDelivery?.devMode && res.emailDelivery.devOtp) {

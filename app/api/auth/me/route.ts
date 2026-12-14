@@ -42,6 +42,9 @@ export async function GET() {
         locale: ctx.workspace.locale,
         appearance: ctx.workspace.appearance,
         notifications: ctx.workspace.notifications,
+        industry: ctx.workspace.industry,
+        teamSize: ctx.workspace.teamSize,
+        onboardingCompleted: ctx.workspace.onboardingCompleted !== false,
       },
       membership: {
         id: ctx.membership._id.toString(),

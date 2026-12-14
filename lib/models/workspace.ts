@@ -30,6 +30,10 @@ const WorkspaceSchema = new Schema(
       clientRenewals: { type: Boolean, default: true },
       weeklyDigest: { type: Boolean, default: false },
     },
+    industry: { type: String, default: '', maxlength: 80 },
+    teamSize: { type: String, default: '', maxlength: 20 },
+    // Defaults to true so workspaces created before onboarding existed are not forced through setup.
+    onboardingCompleted: { type: Boolean, default: true },
   },
   { timestamps: true },
 )
