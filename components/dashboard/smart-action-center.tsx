@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useState } from 'react'
 import { ArrowRight, Briefcase, Check, CircleDollarSign, Handshake, Users, Zap } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -47,9 +48,9 @@ export function SmartActionCenter({ className }: { className?: string }) {
             </p>
           </div>
         </div>
-        <a href="#" className="rounded-md px-2 py-1 text-sm font-medium text-primary hover:bg-secondary">
+        <Link href="/actions" className="rounded-md px-2 py-1 text-sm font-medium text-primary hover:bg-secondary">
           View all
-        </a>
+        </Link>
       </header>
 
       <ul className="flex flex-1 flex-col gap-2 px-3 pb-3">

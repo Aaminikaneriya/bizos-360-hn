@@ -1,0 +1,60 @@
+import { NextResponse, type NextRequest } from 'next/server'
+import { SESSION_COOKIE, verifySessionToken } from '@/lib/server/auth'
+
+const PROTECTED_PREFIXES = [
+  '/overview',
+  '/actions',
+  '/clients',
+  '/projects',
+  '/tasks',
+  '/team',
+  '/invoices',
+  '/attendance',
+  '/reports',
+  '/announcements',
+  '/settings',
+  '/checkout',
+]
+
+export async function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl
+  const isProtected = PROTECTED_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  )
+
+  if (!isProtected) {
+    return NextResponse.next()
+  }
+
+  const token = request.cookies.get(SESSION_COOKIE)?.value
+  const payload = token ? await verifySessionToken(token) : null
+
+  if (!payload) {
+    const loginUrl = new URL('/login', request.url)
+    loginUrl.searchParams.set('redirect', pathname)
+    return NextResponse.redirect(loginUrl)
+  }
+
+  if (payload.emailVerified === false) {
+    return NextResponse.redirect(new URL('/verify-email', request.url))
+  }
+
+  return NextResponse.next()
+}
+
+export const config = {
+  matcher: [
+    '/overview/:path*',
+    '/actions/:path*',
+    '/clients/:path*',
+    '/projects/:path*',
+    '/tasks/:path*',
+    '/team/:path*',
+    '/invoices/:path*',
+    '/attendance/:path*',
+    '/reports/:path*',
+    '/announcements/:path*',
+    '/settings/:path*',
+    '/checkout/:path*',
+  ],
+}

@@ -1,4 +1,5 @@
 import { ChevronRight } from 'lucide-react'
+import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import { deadlines } from '@/lib/dashboard-data'
 import { Panel, PanelLink } from './panel'
@@ -9,7 +10,7 @@ export function UpcomingDeadlines({ className }: { className?: string }) {
       id="deadlines"
       title="Upcoming deadlines"
       description="Next 30 days"
-      action={<PanelLink>Calendar</PanelLink>}
+      action={<PanelLink href="/tasks">Calendar</PanelLink>}
       className={className}
       delay={640}
       bodyClassName="px-3 pb-3"
@@ -19,8 +20,8 @@ export function UpcomingDeadlines({ className }: { className?: string }) {
           const urgent = d.daysLeft <= 5
           return (
             <li key={d.id}>
-              <a
-                href="#"
+              <Link
+                href="/tasks"
                 className="group flex items-center gap-3 rounded-xl p-2.5 transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2"
               >
                 <span
@@ -55,7 +56,7 @@ export function UpcomingDeadlines({ className }: { className?: string }) {
                   className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
                   aria-hidden="true"
                 />
-              </a>
+              </Link>
             </li>
           )
         })}

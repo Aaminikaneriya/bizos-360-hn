@@ -1,4 +1,5 @@
 import { CalendarDays, Plus, UserPlus } from 'lucide-react'
+import Link from 'next/link'
 import { currentUser } from '@/lib/dashboard-data'
 
 function greetingFor(hour: number) {
@@ -30,20 +31,20 @@ export function WelcomeHeader({ now }: { now: Date }) {
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
+        <Link
+          href="/clients"
           className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground shadow-(--shadow-card) transition-all hover:border-primary/30 hover:bg-secondary/50 focus-visible:outline-2 focus-visible:outline-offset-2"
         >
           <UserPlus className="size-4 text-primary" aria-hidden="true" />
           Add client
-        </button>
-        <button
-          type="button"
+        </Link>
+        <Link
+          href="/invoices"
           className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-(--shadow-card) transition-all hover:-translate-y-px hover:shadow-(--shadow-lift) focus-visible:outline-2 focus-visible:outline-offset-2"
         >
           <Plus className="size-4" aria-hidden="true" />
           New invoice
-        </button>
+        </Link>
       </div>
     </div>
   )
