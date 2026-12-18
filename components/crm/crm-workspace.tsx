@@ -1,163 +1,290 @@
 'use client'
 
-import { useMemo, useState } from 'react'
 import { CheckCircle2, X } from 'lucide-react'
-import { usePersistentState } from '@/lib/use-persistent-state'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { KpiCard } from '@/components/dashboard/kpi-card'
+import { apiFetch } from '@/lib/client/api'
+import { useSession } from '@/lib/client/session'
+import {
+  getTodayIso,
+  type CrmClient,
+  type CrmDeal,
+  type CrmLead,
+  type CrmMemberOption,
+} from '@/lib/crm-types'
 import type { Kpi } from '@/lib/dashboard-data'
-import { getManager, initialClients, TODAY, type Client } from '@/lib/crm-data'
+import { cn } from '@/lib/utils'
 import type { ClientAction } from './client-actions-menu'
 import { ClientDetailsSheet } from './client-details-sheet'
-import { defaultFilters, ClientFilters, type Filters } from './client-filters'
+import { ClientFilters, defaultFilters, type Filters } from './client-filters'
 import { ClientFormDialog, type ClientFormValues } from './client-form-dialog'
 import { ClientsTable } from './clients-table'
-import { CrmHeader } from './crm-header'
+import { CrmConfirmDialog } from './crm-confirm-dialog'
+import { CrmHeader, type CrmTab } from './crm-header'
+import { DealsView } from './deals-view'
+import { LeadsView } from './leads-view'
 
-function buildKpis(clients: Client[]): Kpi[] {
-  const active = clients.filter((c) => c.status === 'Active').length
-  const leads = clients.filter((c) => c.status === 'New').length
-  const followUps = clients.filter((c) => c.followUpDue && c.followUpDue <= TODAY).length
+type ClientsApiResponse = {
+  todayIso: string
+  clients: CrmClient[]
+  total: number
+  allCount: number
+  statusCounts: Record<string, number>
+  summary: {
+    totalClients: number
+    activeClients: number
+    newLeads: number
+    followUpsDue: number
+    addedThisMonth: number
+    totalAnnualValue: number
+  }
+  page: number
+  limit: number
+  totalPages: number
+}
+
+function buildKpis(summary: ClientsApiResponse['summary'], openLeadCount: number): Kpi[] {
+  const newLeadTotal = Math.max(summary.newLeads, openLeadCount)
   return [
     {
       id: 'total',
       label: 'Total Clients',
-      value: String(clients.length),
-      delta: 6.4,
-      deltaLabel: `${clients.filter((c) => c.createdAt >= '2026-12-01').length} added this month`,
+      value: String(summary.totalClients),
+      delta: summary.addedThisMonth > 0 ? 6.4 : 0,
+      deltaLabel: `${summary.addedThisMonth} added this month`,
       icon: 'clients',
-      trend: [9, 10, 10, 11, 12, 12, 13, 14, 14, clients.length],
+      trend: [0, 0, 0, 0, summary.totalClients, summary.totalClients],
     },
     {
       id: 'active',
       label: 'Active Clients',
-      value: String(active),
-      delta: 4.2,
+      value: String(summary.activeClients),
+      delta: summary.totalClients ? Math.round((summary.activeClients / summary.totalClients) * 100) : 0,
       deltaLabel: 'Under active engagement',
       icon: 'active',
-      trend: [3, 3, 4, 4, 4, 5, 5, 5, 5, active],
+      trend: [0, 0, 0, 0, summary.activeClients, summary.activeClients],
     },
     {
       id: 'leads',
-      label: 'New Leads',
-      value: String(leads),
-      delta: 18.5,
-      deltaLabel: 'Awaiting first contact',
+      label: 'Open Leads',
+      value: String(newLeadTotal),
+      delta: newLeadTotal > 0 ? 12.0 : 0,
+      deltaLabel: 'In qualification pipeline',
       icon: 'leads',
-      trend: [1, 0, 1, 2, 1, 2, 1, 2, 2, leads],
+      trend: [0, 0, 0, 0, newLeadTotal, newLeadTotal],
     },
     {
       id: 'followups',
       label: 'Follow-ups Due',
-      value: String(followUps),
-      delta: -12.0,
+      value: String(summary.followUpsDue),
+      delta: summary.followUpsDue > 0 ? -10.0 : 0,
       deltaLabel: 'Due today or overdue',
       icon: 'followups',
-      trend: [6, 5, 6, 5, 4, 5, 4, 3, 4, followUps],
+      trend: [0, 0, 0, 0, summary.followUpsDue, summary.followUpsDue],
     },
   ]
 }
 
-function toCsv(clients: Client[]) {
-  const header = ['Name', 'Company', 'Email', 'Phone', 'Type', 'Status', 'Manager', 'Last contact']
-  const escape = (v: string) => `"${v.replace(/"/g, '""')}"`
-  const rows = clients.map((c) =>
-    [c.name, c.company, c.email, c.phone, c.type, c.status, getManager(c.managerId).name, c.lastContact].map(escape).join(','),
-  )
-  return [header.join(','), ...rows].join('\n')
-}
-
 export function CrmWorkspace() {
-  const [clients, setClients] = usePersistentState<Client[]>('bizos_clients_v1', initialClients)
+  const { membership } = useSession()
+  const [activeTab, setActiveTab] = useState<CrmTab>('clients')
+
+  const [clients, setClients] = useState<CrmClient[]>([])
+  const [allClientsForDeals, setAllClientsForDeals] = useState<CrmClient[]>([])
+  const [leads, setLeads] = useState<CrmLead[]>([])
+  const [deals, setDeals] = useState<CrmDeal[]>([])
+  const [members, setMembers] = useState<CrmMemberOption[]>([])
+
+  const [statusCounts, setStatusCounts] = useState<Record<string, number>>({})
+  const [allCount, setAllCount] = useState(0)
+  const [totalFiltered, setTotalFiltered] = useState(0)
+  const [page, setPage] = useState(1)
+  const [totalPages, setTotalPages] = useState(1)
+  const [summary, setSummary] = useState<ClientsApiResponse['summary']>({
+    totalClients: 0,
+    activeClients: 0,
+    newLeads: 0,
+    followUpsDue: 0,
+    addedThisMonth: 0,
+    totalAnnualValue: 0,
+  })
+
+  const [loadingClients, setLoadingClients] = useState(true)
+  const [loadingSecondary, setLoadingSecondary] = useState(true)
+  const [errorBanner, setErrorBanner] = useState('')
+
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [formOpen, setFormOpen] = useState(false)
-  const [editing, setEditing] = useState<Client | null>(null)
-  const [detailsId, setDetailsId] = useState<string | null>(null)
+  const [leadFormOpen, setLeadFormOpen] = useState(false)
+  const [dealFormOpen, setDealFormOpen] = useState(false)
+  const [editing, setEditing] = useState<CrmClient | null>(null)
+  const [detailsClient, setDetailsClient] = useState<CrmClient | null>(null)
+  const [deleteClientTarget, setDeleteClientTarget] = useState<CrmClient | null>(null)
+  const [deletingClient, setDeletingClient] = useState(false)
   const [highlightId, setHighlightId] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
-  const notify = (message: string) => {
+  const canEdit = Boolean(membership && ['Owner', 'Admin', 'Manager'].includes(membership.role))
+  const canDeleteClient = Boolean(membership && ['Owner', 'Admin'].includes(membership.role))
+
+  const notify = useCallback((message: string) => {
     setToast(message)
     window.setTimeout(() => setToast((t) => (t === message ? null : t)), 3200)
+  }, [])
+
+  const loadClients = useCallback(async (f: Filters, targetPage: number) => {
+    setLoadingClients(true)
+    setErrorBanner('')
+    try {
+      const params = new URLSearchParams({
+        page: String(targetPage),
+        limit: '10',
+        sort: f.sort,
+      })
+      if (f.query.trim()) params.set('q', f.query.trim())
+      if (f.status !== 'all') params.set('status', f.status)
+      if (f.type !== 'all') params.set('type', f.type)
+
+      const res = await apiFetch<ClientsApiResponse>(`/api/clients?${params.toString()}`)
+      setClients(res.clients)
+      setTotalFiltered(res.total)
+      setAllCount(res.allCount)
+      setStatusCounts(res.statusCounts)
+      setSummary(res.summary)
+      setPage(res.page)
+      setTotalPages(res.totalPages)
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Unable to load workspace clients.')
+    } finally {
+      setLoadingClients(false)
+    }
+  }, [])
+
+  const loadSecondaryData = useCallback(async () => {
+    setLoadingSecondary(true)
+    try {
+      const [leadsRes, dealsRes, teamRes, allClientsRes] = await Promise.all([
+        apiFetch<{ leads: CrmLead[] }>('/api/leads'),
+        apiFetch<{ deals: CrmDeal[] }>('/api/deals'),
+        apiFetch<{ members: CrmMemberOption[] }>('/api/team'),
+        apiFetch<ClientsApiResponse>('/api/clients?limit=100'),
+      ])
+      setLeads(leadsRes.leads)
+      setDeals(dealsRes.deals)
+      setMembers(teamRes.members)
+      setAllClientsForDeals(allClientsRes.clients)
+    } catch (err) {
+      setErrorBanner((prev) => prev || (err instanceof Error ? err.message : 'Unable to load CRM pipeline data.'))
+    } finally {
+      setLoadingSecondary(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadClients(filters, page)
+  }, [filters, page, loadClients])
+
+  useEffect(() => {
+    void loadSecondaryData()
+  }, [loadSecondaryData])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const clientParam = new URLSearchParams(window.location.search).get('client')
+    if (clientParam) {
+      apiFetch<{ client: CrmClient }>(`/api/clients/${clientParam}`)
+        .then((res) => setDetailsClient(res.client))
+        .catch(() => null)
+    }
+  }, [])
+
+  const openLeadCount = useMemo(
+    () => leads.filter((l) => l.status !== 'Converted' && l.status !== 'Lost').length,
+    [leads],
+  )
+  const kpis = useMemo(() => buildKpis(summary, openLeadCount), [summary, openLeadCount])
+
+  function handleFiltersChange(next: Filters) {
+    setPage(1)
+    setFilters(next)
   }
 
-  const kpis = useMemo(() => buildKpis(clients), [clients])
-
-  const statusCounts = useMemo(
-    () => clients.reduce<Record<string, number>>((acc, c) => ({ ...acc, [c.status]: (acc[c.status] ?? 0) + 1 }), {}),
-    [clients],
-  )
-
-  const visible = useMemo(() => {
-    const q = filters.query.trim().toLowerCase()
-    const list = clients.filter(
-      (c) =>
-        (filters.status === 'all' || c.status === filters.status) &&
-        (filters.type === 'all' || c.type === filters.type) &&
-        (!q || [c.name, c.email, c.company].some((field) => field.toLowerCase().includes(q))),
-    )
-    return [...list].sort((a, b) => {
-      if (filters.sort === 'name') return a.name.localeCompare(b.name)
-      const diff = a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)
-      return filters.sort === 'oldest' ? diff : -diff
-    })
-  }, [clients, filters])
-
-  const detailsClient = clients.find((c) => c.id === detailsId) ?? null
-
-  const updateClient = (id: string, patch: Partial<Client>) =>
-    setClients((list) => list.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-
-  function openAdd() {
+  function openAddForActiveTab() {
+    if (activeTab === 'leads') {
+      setLeadFormOpen(true)
+      return
+    }
+    if (activeTab === 'deals') {
+      setDealFormOpen(true)
+      return
+    }
     setEditing(null)
     setFormOpen(true)
   }
 
-  function openEdit(client: Client) {
-    setDetailsId(null)
+  function openEditClient(client: CrmClient) {
+    setDetailsClient(null)
     setEditing(client)
     setFormOpen(true)
   }
 
-  function handleSubmit(values: ClientFormValues) {
+  async function handleSubmitClient(values: ClientFormValues) {
     if (editing) {
-      updateClient(editing.id, values)
+      const res = await apiFetch<{ client: CrmClient }>(`/api/clients/${editing.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(values),
+      })
+      setClients((list) => list.map((c) => (c.id === editing.id ? res.client : c)))
+      setAllClientsForDeals((list) => list.map((c) => (c.id === editing.id ? res.client : c)))
       notify(`${values.name} updated`)
+      setFormOpen(false)
+      await loadClients(filters, page)
     } else {
-      const nextNumber = Math.max(...clients.map((c) => Number(c.id.split('-')[1]) || 0), 1000) + 1
-      const created: Client = {
-        ...values,
-        id: `c-${nextNumber}`,
-        industry: '—',
-        website: '—',
-        employees: '—',
-        annualValue: 0,
-        lastContact: TODAY,
-        createdAt: TODAY,
-      }
-      setClients((list) => [created, ...list])
-      setFilters((f) => ({ ...defaultFilters, sort: f.sort }))
-      setHighlightId(created.id)
+      const res = await apiFetch<{ client: CrmClient }>('/api/clients', {
+        method: 'POST',
+        body: JSON.stringify(values),
+      })
+      setFormOpen(false)
+      setHighlightId(res.client.id)
       window.setTimeout(() => setHighlightId(null), 2400)
       notify(`${values.name} added to clients`)
+      setPage(1)
+      setFilters((f) => ({ ...defaultFilters, sort: f.sort }))
+      await Promise.all([loadClients({ ...defaultFilters, sort: filters.sort }, 1), loadSecondaryData()])
     }
-    setFormOpen(false)
   }
 
-  async function handleAction(client: Client, action: ClientAction) {
+  async function handleClientAction(client: CrmClient, action: ClientAction) {
     switch (action.kind) {
       case 'view':
-        setDetailsId(client.id)
+        setDetailsClient(client)
         break
       case 'edit':
-        openEdit(client)
+        openEditClient(client)
         break
       case 'log-contact':
-        updateClient(client.id, { lastContact: TODAY, followUpDue: undefined })
-        notify(`Contact logged for ${client.name}`)
+        try {
+          await apiFetch<{ client: CrmClient }>(`/api/clients/${client.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ lastContact: getTodayIso(), followUpDue: null }),
+          })
+          notify(`Contact logged for ${client.name}`)
+          await loadClients(filters, page)
+        } catch (err) {
+          notify(err instanceof Error ? err.message : 'Unable to log contact')
+        }
         break
       case 'status':
-        updateClient(client.id, { status: action.status })
-        notify(`${client.name} moved to ${action.status}`)
+        try {
+          await apiFetch<{ client: CrmClient }>(`/api/clients/${client.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: action.status }),
+          })
+          notify(`${client.name} moved to ${action.status}`)
+          await loadClients(filters, page)
+        } catch (err) {
+          notify(err instanceof Error ? err.message : 'Unable to update status')
+        }
         break
       case 'copy-email':
         try {
@@ -168,28 +295,65 @@ export function CrmWorkspace() {
         }
         break
       case 'delete':
-        if (window.confirm(`Delete ${client.name} from your clients? This cannot be undone.`)) {
-          setClients((list) => list.filter((c) => c.id !== client.id))
-          notify(`${client.name} deleted`)
-        }
+        setDeleteClientTarget(client)
         break
     }
   }
 
-  function handleExport() {
-    const blob = new Blob([toCsv(visible)], { type: 'text/csv;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `bizos-clients-${TODAY}.csv`
-    link.click()
-    URL.revokeObjectURL(url)
-    notify(`Exported ${visible.length} clients`)
+  async function confirmDeleteClient() {
+    if (!deleteClientTarget) return
+    setDeletingClient(true)
+    try {
+      await apiFetch(`/api/clients/${deleteClientTarget.id}`, { method: 'DELETE' })
+      if (detailsClient?.id === deleteClientTarget.id) setDetailsClient(null)
+      notify(`${deleteClientTarget.name} deleted`)
+      setDeleteClientTarget(null)
+      await Promise.all([loadClients(filters, page), loadSecondaryData()])
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to delete client')
+    } finally {
+      setDeletingClient(false)
+    }
+  }
+
+  async function handleExport() {
+    try {
+      const params = new URLSearchParams({ format: 'csv', sort: filters.sort })
+      if (filters.query.trim()) params.set('q', filters.query.trim())
+      if (filters.status !== 'all') params.set('status', filters.status)
+      if (filters.type !== 'all') params.set('type', filters.type)
+
+      const res = await fetch(`/api/clients?${params.toString()}`, { credentials: 'include' })
+      if (!res.ok) throw new Error('Unable to export CSV')
+      const csvText = await res.text()
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `bizos-clients-${getTodayIso()}.csv`
+      link.click()
+      URL.revokeObjectURL(url)
+      notify(`Exported ${totalFiltered} matching clients`)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to export clients')
+    }
   }
 
   return (
     <>
-      <CrmHeader onAddClient={openAdd} onExport={handleExport} exportCount={visible.length} />
+      <CrmHeader
+        activeTab={activeTab}
+        canCreate={canEdit}
+        onAdd={openAddForActiveTab}
+        onExport={handleExport}
+        exportCount={totalFiltered}
+      />
+
+      {errorBanner ? (
+        <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {errorBanner}
+        </div>
+      ) : null}
 
       <section aria-label="Client metrics" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {kpis.map((kpi, i) => (
@@ -197,24 +361,136 @@ export function CrmWorkspace() {
         ))}
       </section>
 
-      <ClientFilters
-        filters={filters}
-        onChange={setFilters}
-        statusCounts={statusCounts}
-        resultCount={visible.length}
-        totalCount={clients.length}
+      <div className="reveal flex flex-wrap items-center justify-between gap-3">
+        <div role="tablist" aria-label="CRM sections" className="inline-flex rounded-xl border border-border bg-card p-1 shadow-(--shadow-card)">
+          {[
+            { id: 'clients', label: 'Clients', count: allCount },
+            { id: 'leads', label: 'Leads', count: leads.length },
+            { id: 'deals', label: 'Deals', count: deals.length },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              onClick={() => setActiveTab(tab.id as CrmTab)}
+              className={cn(
+                'inline-flex items-center gap-2 rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors',
+                activeTab === tab.id
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <span>{tab.label}</span>
+              <span
+                className={cn(
+                  'rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums',
+                  activeTab === tab.id ? 'bg-primary-foreground/15 text-primary-foreground' : 'bg-muted text-muted-foreground',
+                )}
+              >
+                {tab.count}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {!canEdit && membership ? (
+          <p className="text-xs text-muted-foreground">
+            Read-only CRM access ({membership.role} role)
+          </p>
+        ) : null}
+      </div>
+
+      {activeTab === 'clients' ? (
+        <>
+          <ClientFilters
+            filters={filters}
+            onChange={handleFiltersChange}
+            statusCounts={statusCounts}
+            resultCount={clients.length}
+            totalCount={allCount}
+          />
+
+          <ClientsTable
+            clients={clients}
+            loading={loadingClients}
+            highlightId={highlightId}
+            canEdit={canEdit}
+            canDelete={canDeleteClient}
+            page={page}
+            totalPages={totalPages}
+            totalFiltered={totalFiltered}
+            onPageChange={setPage}
+            onOpen={(c) => setDetailsClient(c)}
+            onAction={handleClientAction}
+            onReset={() => handleFiltersChange({ ...defaultFilters, sort: filters.sort })}
+          />
+        </>
+      ) : null}
+
+      {activeTab === 'leads' ? (
+        <LeadsView
+          leads={leads}
+          loading={loadingSecondary}
+          members={members}
+          defaultOwnerId={membership?.id}
+          canEdit={canEdit}
+          formOpen={leadFormOpen}
+          onFormOpenChange={setLeadFormOpen}
+          onLeadsChange={setLeads}
+          onConvertedClient={async () => {
+            await Promise.all([loadClients(filters, page), loadSecondaryData()])
+          }}
+          onNotify={notify}
+        />
+      ) : null}
+
+      {activeTab === 'deals' ? (
+        <DealsView
+          deals={deals}
+          loading={loadingSecondary}
+          clients={allClientsForDeals}
+          members={members}
+          defaultOwnerId={membership?.id}
+          canEdit={canEdit}
+          formOpen={dealFormOpen}
+          onFormOpenChange={setDealFormOpen}
+          onDealsChange={setDeals}
+          onNotify={notify}
+        />
+      ) : null}
+
+      <ClientFormDialog
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        editing={editing}
+        members={members}
+        defaultManagerId={membership?.id}
+        onSubmit={handleSubmitClient}
       />
 
-      <ClientsTable
-        clients={visible}
-        highlightId={highlightId}
-        onOpen={(c) => setDetailsId(c.id)}
-        onAction={handleAction}
-        onReset={() => setFilters((f) => ({ ...defaultFilters, sort: f.sort }))}
+      <ClientDetailsSheet
+        client={detailsClient}
+        canEdit={canEdit}
+        onOpenChange={(open) => !open && setDetailsClient(null)}
+        onEdit={openEditClient}
+        onClientUpdated={(updated) => {
+          setClients((list) => list.map((c) => (c.id === updated.id ? updated : c)))
+          setDetailsClient(updated)
+          void loadClients(filters, page)
+        }}
+        onNotify={notify}
       />
 
-      <ClientFormDialog open={formOpen} onOpenChange={setFormOpen} editing={editing} onSubmit={handleSubmit} />
-      <ClientDetailsSheet client={detailsClient} onOpenChange={(open) => !open && setDetailsId(null)} onEdit={openEdit} />
+      <CrmConfirmDialog
+        open={Boolean(deleteClientTarget)}
+        onOpenChange={(open) => !open && setDeleteClientTarget(null)}
+        title={`Delete ${deleteClientTarget?.name ?? 'client'}?`}
+        description={`This permanently deletes ${deleteClientTarget?.company ?? 'this client'} from your workspace and unlinks it from projects, deals, and invoices.`}
+        confirmLabel="Delete Client"
+        busy={deletingClient}
+        onConfirm={confirmDeleteClient}
+      />
 
       <div aria-live="polite" className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex justify-center sm:inset-x-auto sm:right-6 sm:bottom-6">
         {toast ? (

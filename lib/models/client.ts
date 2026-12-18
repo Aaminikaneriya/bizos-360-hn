@@ -46,8 +46,11 @@ const ClientSchema = new Schema(
   { timestamps: true },
 )
 
+ClientSchema.index({ workspaceId: 1, code: 1 }, { unique: true })
+ClientSchema.index({ workspaceId: 1, email: 1 })
 ClientSchema.index({ workspaceId: 1, status: 1 })
 ClientSchema.index({ workspaceId: 1, company: 1 })
+ClientSchema.index({ workspaceId: 1, followUpDue: 1 })
 
 export type ClientDoc = InferSchemaType<typeof ClientSchema> & { _id: mongoose.Types.ObjectId }
 

@@ -1,12 +1,19 @@
-import { Download, UserPlus } from 'lucide-react'
+import { Download, Plus, UserPlus } from 'lucide-react'
+
+export type CrmTab = 'clients' | 'leads' | 'deals'
 
 type CrmHeaderProps = {
-  onAddClient: () => void
-  onExport: () => void
+  activeTab: CrmTab
+  canCreate: boolean
+  onAdd: () => void
+  onExport?: () => void
   exportCount: number
 }
 
-export function CrmHeader({ onAddClient, onExport, exportCount }: CrmHeaderProps) {
+export function CrmHeader({ activeTab, canCreate, onAdd, onExport, exportCount }: CrmHeaderProps) {
+  const ctaLabel =
+    activeTab === 'leads' ? 'Add New Lead' : activeTab === 'deals' ? 'Add New Deal' : 'Add New Client'
+
   return (
     <section className="reveal flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
       <div className="flex flex-col gap-2">
@@ -19,23 +26,31 @@ export function CrmHeader({ onAddClient, onExport, exportCount }: CrmHeaderProps
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={onExport}
-          className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground shadow-(--shadow-card) transition-all hover:border-primary/30 hover:bg-secondary/50 focus-visible:outline-2 focus-visible:outline-offset-2"
-        >
-          <Download className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          Export
-          <span className="sr-only">{` ${exportCount} clients as CSV`}</span>
-        </button>
-        <button
-          type="button"
-          onClick={onAddClient}
-          className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-(--shadow-lift) transition-all hover:-translate-y-px hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2"
-        >
-          <UserPlus className="size-4" strokeWidth={2} aria-hidden="true" />
-          Add New Client
-        </button>
+        {activeTab === 'clients' && onExport ? (
+          <button
+            type="button"
+            onClick={onExport}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground shadow-(--shadow-card) transition-all hover:border-primary/30 hover:bg-secondary/50 focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
+            <Download className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            Export
+            <span className="sr-only">{` ${exportCount} clients as CSV`}</span>
+          </button>
+        ) : null}
+        {canCreate ? (
+          <button
+            type="button"
+            onClick={onAdd}
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-(--shadow-lift) transition-all hover:-translate-y-px hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
+            {activeTab === 'clients' ? (
+              <UserPlus className="size-4" strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Plus className="size-4" strokeWidth={2} aria-hidden="true" />
+            )}
+            {ctaLabel}
+          </button>
+        ) : null}
       </div>
     </section>
   )

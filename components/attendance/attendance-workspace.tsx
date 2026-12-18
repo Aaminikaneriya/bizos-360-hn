@@ -110,7 +110,7 @@ function formatMinutes(minutes: number) {
 }
 
 export function AttendanceWorkspace() {
-  const { user, workspace } = useSession()
+  const { user, membership } = useSession()
   const [data, setData] = useState<AttendanceResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -121,7 +121,7 @@ export function AttendanceWorkspace() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const { message, notify, dismiss } = useToast()
 
-  const canApprove = Boolean(workspace && ['Owner', 'Admin', 'Manager'].includes(workspace.role))
+  const canApprove = Boolean(membership && ['Owner', 'Admin', 'Manager'].includes(membership.role))
 
   const loadAttendance = useCallback(async () => {
     try {
@@ -549,7 +549,7 @@ export function AttendanceWorkspace() {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         members={memberOptions}
-        defaultMemberId={workspace?.membershipId || memberOptions[0]?.id}
+        defaultMemberId={membership?.id || memberOptions[0]?.id}
         canSelectMember={canApprove}
         submitting={busyAction}
         onSubmit={handleNewLeave}

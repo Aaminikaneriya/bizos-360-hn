@@ -60,7 +60,7 @@ export async function GET(request: Request) {
         description: p.description,
         managerId: p.managerId?.toString() || '',
         managerName: p.managerName,
-        teamIds: (p.teamIds || []).map((t) => t.toString()),
+        teamIds: (p.teamIds || []).map((t: { toString(): string }) => t.toString()),
         startDate: p.startDate,
         deadline: p.deadline,
         budget: p.budget,
@@ -68,12 +68,14 @@ export async function GET(request: Request) {
         priority: p.priority,
         status: p.status,
         progress: p.progress,
-        milestones: (p.milestones || []).map((m) => ({
-          id: m._id?.toString() || '',
-          title: m.title,
-          date: m.date,
-          state: m.state,
-        })),
+        milestones: (p.milestones || []).map(
+          (m: { _id?: { toString(): string }; title: string; date: string; state: string }) => ({
+            id: m._id?.toString() || '',
+            title: m.title,
+            date: m.date,
+            state: m.state,
+          }),
+        ),
         budgetLines: p.budgetLines || [],
       })),
     })

@@ -1,7 +1,7 @@
 import { cn } from '@/lib/utils'
-import { initials, type LeadStatus } from '@/lib/crm-data'
+import { initials, type ClientStatus } from '@/lib/crm-types'
 
-const statusStyles: Record<LeadStatus, { badge: string; dot: string }> = {
+const statusStyles: Record<ClientStatus, { badge: string; dot: string }> = {
   New: { badge: 'bg-gold-soft text-gold-foreground', dot: 'bg-gold' },
   Contacted: { badge: 'bg-muted text-foreground', dot: 'bg-muted-foreground' },
   Interested: { badge: 'bg-secondary text-primary', dot: 'bg-primary/60' },
@@ -10,8 +10,8 @@ const statusStyles: Record<LeadStatus, { badge: string; dot: string }> = {
   Lost: { badge: 'bg-destructive/10 text-destructive', dot: 'bg-destructive' },
 }
 
-export function StatusBadge({ status, className }: { status: LeadStatus; className?: string }) {
-  const style = statusStyles[status]
+export function StatusBadge({ status, className }: { status: ClientStatus; className?: string }) {
+  const style = statusStyles[status] ?? statusStyles.New
   return (
     <span
       className={cn(
@@ -26,8 +26,9 @@ export function StatusBadge({ status, className }: { status: LeadStatus; classNa
   )
 }
 
-export function StatusDot({ status }: { status: LeadStatus }) {
-  return <span aria-hidden="true" className={cn('size-2 rounded-full', statusStyles[status].dot)} />
+export function StatusDot({ status }: { status: ClientStatus }) {
+  const style = statusStyles[status] ?? statusStyles.New
+  return <span aria-hidden="true" className={cn('size-2 rounded-full', style.dot)} />
 }
 
 export function ClientAvatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' | 'lg' }) {

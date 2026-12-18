@@ -2,7 +2,7 @@
 
 import { ArrowDownUp, Search, SlidersHorizontal, X } from 'lucide-react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { clientTypes, leadStatuses, sortOptions, type SortOption } from '@/lib/crm-data'
+import { clientTypes, leadStatuses, sortOptions, type SortOption } from '@/lib/crm-types'
 import { cn } from '@/lib/utils'
 import { StatusDot } from './status-badge'
 
@@ -50,7 +50,7 @@ export function ClientFilters({ filters, onChange, statusCounts, resultCount, to
             type="search"
             value={filters.query}
             onChange={(e) => set('query', e.target.value)}
-            placeholder="Search by name, email or company…"
+            placeholder="Search by name, email, company or code…"
             className="h-10 w-full rounded-lg border border-border bg-card pr-10 pl-10 text-sm text-foreground shadow-(--shadow-card) transition-all placeholder:text-muted-foreground focus:border-primary/40 focus:ring-4 focus:ring-secondary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
           />
           {filters.query ? (

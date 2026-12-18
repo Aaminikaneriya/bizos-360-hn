@@ -1,20 +1,20 @@
 import { z } from 'zod'
 import { LeadModel } from '@/lib/models/lead'
-import { MembershipModel } from '@/lib/models/membership'
 import { logActivity } from '@/lib/server/activity'
 import { created, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
+import { ISO_DATE_RE, resolveWorkspaceMember } from '@/lib/server/crm'
 
 const leadSchema = z.object({
-  name: z.string().trim().min(2).max(120),
-  company: z.string().trim().min(1).max(140),
-  email: z.string().trim().email().toLowerCase(),
+  name: z.string().trim().min(2, 'Lead name is required.').max(120),
+  company: z.string().trim().min(1, 'Company name is required.').max(140),
+  email: z.string().trim().email('Enter a valid email address.').toLowerCase(),
   phone: z.string().trim().max(40).optional().default(''),
   source: z.string().trim().max(80).optional().default('Inbound Website'),
   status: z.enum(['New', 'Contacted', 'Qualified', 'Converted', 'Lost']).default('New'),
   estimatedValue: z.number().min(0).optional().default(0),
   ownerId: z.string().optional(),
-  followUpDue: z.string().optional().default(''),
+  followUpDue: z.string().regex(ISO_DATE_RE).optional().or(z.literal('')).default(''),
   notes: z.string().trim().max(1500).optional().default(''),
 })
 
@@ -29,7 +29,7 @@ export async function GET(request: Request) {
     if (status && status !== 'all') filter.status = status
     if (q) {
       const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
-      filter.$or = [{ name: rx }, { company: rx }, { email: rx }]
+      filter.$or = [{ name: rx }, { company: rx }, { email: rx }, { source: rx }]
     }
 
     const leads = await LeadModel.find(filter).sort({ createdAt: -1 }).lean()
@@ -39,16 +39,16 @@ export async function GET(request: Request) {
         name: l.name,
         company: l.company,
         email: l.email,
-        phone: l.phone,
-        source: l.source,
+        phone: l.phone || '',
+        source: l.source || 'Inbound Website',
         status: l.status,
-        estimatedValue: l.estimatedValue,
+        estimatedValue: Number(l.estimatedValue || 0),
         ownerId: l.ownerId?.toString() || '',
-        ownerName: l.ownerName,
-        followUpDue: l.followUpDue,
-        notes: l.notes,
+        ownerName: l.ownerName || 'Unassigned',
+        followUpDue: l.followUpDue || '',
+        notes: l.notes || '',
         convertedClientId: l.convertedClientId?.toString() || '',
-        createdAt: l.createdAt,
+        createdAt: l.createdAt ? new Date(l.createdAt).toISOString().slice(0, 10) : '',
       })),
     })
   } catch (err) {
@@ -59,18 +59,15 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const ctx = await requireAuth({ roles: ['Owner', 'Admin', 'Manager'] })
-    const body = await request.json()
-    const parsed = leadSchema.parse(body)
+    const parsed = leadSchema.parse(await request.json())
 
-    const owner = parsed.ownerId
-      ? await MembershipModel.findOne({ _id: parsed.ownerId, workspaceId: ctx.workspace._id })
-      : ctx.membership
+    const owner = await resolveWorkspaceMember(ctx.workspace._id, parsed.ownerId, ctx.membership)
 
     const lead = await LeadModel.create({
       workspaceId: ctx.workspace._id,
       ...parsed,
-      ownerId: owner?._id ?? ctx.membership._id,
-      ownerName: owner?.name ?? ctx.user.name,
+      ownerId: owner._id,
+      ownerName: owner.name,
     })
 
     await logActivity({
@@ -97,6 +94,8 @@ export async function POST(request: Request) {
         ownerName: lead.ownerName,
         followUpDue: lead.followUpDue,
         notes: lead.notes,
+        convertedClientId: '',
+        createdAt: lead.createdAt ? new Date(lead.createdAt).toISOString().slice(0, 10) : '',
       },
     })
   } catch (err) {

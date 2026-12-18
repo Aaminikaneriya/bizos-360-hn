@@ -1,32 +1,38 @@
 'use client'
 
-import { Building2, Mail, Phone, SearchX } from 'lucide-react'
+import { Building2, ChevronLeft, ChevronRight, Mail, Phone, SearchX } from 'lucide-react'
+import { relativeDay, type CrmClient } from '@/lib/crm-types'
 import { cn } from '@/lib/utils'
-import { getManager, relativeDay, type Client } from '@/lib/crm-data'
 import { ClientActionsMenu, type ClientAction } from './client-actions-menu'
 import { ClientAvatar, StatusBadge } from './status-badge'
 
 type ClientsTableProps = {
-  clients: Client[]
+  clients: CrmClient[]
+  loading?: boolean
   highlightId: string | null
-  onOpen: (client: Client) => void
-  onAction: (client: Client, action: ClientAction) => void
+  canEdit: boolean
+  canDelete: boolean
+  page: number
+  totalPages: number
+  totalFiltered: number
+  onPageChange: (nextPage: number) => void
+  onOpen: (client: CrmClient) => void
+  onAction: (client: CrmClient, action: ClientAction) => void
   onReset: () => void
 }
 
 const headers = ['Client', 'Company', 'Contact', 'Type', 'Status', 'Manager', 'Last contact']
 
-function ManagerChip({ client }: { client: Client }) {
-  const manager = getManager(client.managerId)
+function ManagerChip({ client }: { client: CrmClient }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
       <span
         aria-hidden="true"
         className="flex size-6 shrink-0 items-center justify-center rounded-full bg-gold-soft text-[10px] font-semibold text-gold-foreground"
       >
-        {manager.initials}
+        {client.managerInitials || 'TM'}
       </span>
-      <span className="truncate text-sm text-foreground">{manager.name}</span>
+      <span className="truncate text-sm text-foreground">{client.managerName || 'Unassigned'}</span>
     </span>
   )
 }
@@ -52,14 +58,29 @@ function EmptyState({ onReset }: { onReset: () => void }) {
   )
 }
 
-export function ClientsTable({ clients, highlightId, onOpen, onAction, onReset }: ClientsTableProps) {
+export function ClientsTable({
+  clients,
+  loading = false,
+  highlightId,
+  canEdit,
+  canDelete,
+  page,
+  totalPages,
+  totalFiltered,
+  onPageChange,
+  onOpen,
+  onAction,
+  onReset,
+}: ClientsTableProps) {
   return (
     <section
       aria-label="Clients"
       className="reveal overflow-hidden rounded-2xl border border-border bg-card shadow-(--shadow-card)"
       style={{ animationDelay: '280ms' }}
     >
-      {clients.length === 0 ? (
+      {loading ? (
+        <div className="px-6 py-16 text-center text-sm text-muted-foreground">Loading workspace clients…</div>
+      ) : clients.length === 0 ? (
         <EmptyState onReset={onReset} />
       ) : (
         <>
@@ -115,7 +136,7 @@ export function ClientsTable({ clients, highlightId, onOpen, onAction, onReset }
                           >
                             {client.name}
                           </button>
-                          <span className="font-mono text-[11px] text-muted-foreground">{client.id.toUpperCase()}</span>
+                          <span className="font-mono text-[11px] text-muted-foreground">{client.code}</span>
                         </div>
                       </div>
                     </td>
@@ -123,7 +144,7 @@ export function ClientsTable({ clients, highlightId, onOpen, onAction, onReset }
                     <td className="px-4 py-3.5">
                       <div className="flex min-w-0 flex-col">
                         <span className="truncate text-sm text-foreground">{client.email}</span>
-                        <span className="truncate text-xs text-muted-foreground tabular-nums">{client.phone}</span>
+                        <span className="truncate text-xs text-muted-foreground tabular-nums">{client.phone || '—'}</span>
                       </div>
                     </td>
                     <td className="truncate px-4 py-3.5 text-sm text-muted-foreground">{client.type}</td>
@@ -137,7 +158,12 @@ export function ClientsTable({ clients, highlightId, onOpen, onAction, onReset }
                       {relativeDay(client.lastContact)}
                     </td>
                     <td className="py-3.5 pr-4 text-right">
-                      <ClientActionsMenu client={client} onAction={(a) => onAction(client, a)} />
+                      <ClientActionsMenu
+                        client={client}
+                        canEdit={canEdit}
+                        canDelete={canDelete}
+                        onAction={(a) => onAction(client, a)}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -165,7 +191,12 @@ export function ClientsTable({ clients, highlightId, onOpen, onAction, onReset }
                         {client.company} · {client.type}
                       </span>
                     </button>
-                    <ClientActionsMenu client={client} onAction={(a) => onAction(client, a)} />
+                    <ClientActionsMenu
+                      client={client}
+                      canEdit={canEdit}
+                      canDelete={canDelete}
+                      onAction={(a) => onAction(client, a)}
+                    />
                   </div>
                   <div className="flex flex-col gap-1 text-xs text-muted-foreground sm:flex-row sm:gap-4">
                     <span className="flex min-w-0 items-center gap-1.5">
@@ -174,13 +205,13 @@ export function ClientsTable({ clients, highlightId, onOpen, onAction, onReset }
                     </span>
                     <span className="flex items-center gap-1.5 tabular-nums">
                       <Phone className="size-3.5 shrink-0" aria-hidden="true" />
-                      {client.phone}
+                      {client.phone || '—'}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <StatusBadge status={client.status} />
                     <span className="flex items-center gap-3 text-xs text-muted-foreground">
-                      <span>{getManager(client.managerId).name}</span>
+                      <span>{client.managerName || 'Unassigned'}</span>
                       <span className="font-mono">{relativeDay(client.lastContact)}</span>
                     </span>
                   </div>
@@ -188,6 +219,36 @@ export function ClientsTable({ clients, highlightId, onOpen, onAction, onReset }
               </li>
             ))}
           </ul>
+
+          {totalPages > 1 ? (
+            <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/30 px-5 py-3 text-xs text-muted-foreground">
+              <span>
+                Page <strong className="text-foreground tabular-nums">{page}</strong> of{' '}
+                <strong className="text-foreground tabular-nums">{totalPages}</strong> ·{' '}
+                <span className="tabular-nums">{totalFiltered}</span> matching clients
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => onPageChange(page - 1)}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-45"
+                >
+                  <ChevronLeft className="size-3.5" aria-hidden="true" />
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => onPageChange(page + 1)}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-45"
+                >
+                  Next
+                  <ChevronRight className="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </footer>
+          ) : null}
         </>
       )}
     </section>

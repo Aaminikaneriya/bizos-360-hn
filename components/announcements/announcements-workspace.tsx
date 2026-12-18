@@ -46,7 +46,7 @@ const inputClass =
   'h-10 w-full rounded-lg border border-border bg-card px-3 text-sm text-foreground transition-all placeholder:text-muted-foreground focus:border-primary/40 focus:ring-4 focus:ring-secondary focus:outline-none'
 
 export function AnnouncementsWorkspace() {
-  const { workspace } = useSession()
+  const { membership } = useSession()
   const [items, setItems] = useState<AnnouncementItem[]>([])
   const [team, setTeam] = useState<TeamOption[]>([])
   const [loading, setLoading] = useState(true)
@@ -67,7 +67,7 @@ export function AnnouncementsWorkspace() {
   const [error, setError] = useState('')
   const { message, notify, dismiss } = useToast()
 
-  const canManage = Boolean(workspace && ['Owner', 'Admin', 'Manager'].includes(workspace.role))
+  const canManage = Boolean(membership && ['Owner', 'Admin', 'Manager'].includes(membership.role))
 
   const loadData = useCallback(async () => {
     try {

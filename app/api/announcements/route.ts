@@ -38,11 +38,11 @@ export async function GET() {
         authorInitials: a.authorInitials,
         publishedAt: a.createdAt ? new Date(a.createdAt).toISOString().slice(0, 10) : '',
         audience: a.audience,
-        targetMemberIds: (a.targetMemberIds || []).map((t) => t.toString()),
+        targetMemberIds: (a.targetMemberIds || []).map((t: { toString(): string }) => t.toString()),
         pinned: a.pinned,
-        unread: !(a.readByUserIds || []).some((u) => u.toString() === userIdStr),
+        unread: !(a.readByUserIds || []).some((u: { toString(): string }) => u.toString() === userIdStr),
         acks: (a.ackedByUserIds || []).length,
-        acked: (a.ackedByUserIds || []).some((u) => u.toString() === userIdStr),
+        acked: (a.ackedByUserIds || []).some((u: { toString(): string }) => u.toString() === userIdStr),
       })),
     })
   } catch (err) {

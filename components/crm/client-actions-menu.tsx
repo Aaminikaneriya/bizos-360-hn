@@ -13,20 +13,30 @@ import {
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { leadStatuses, type Client, type LeadStatus } from '@/lib/crm-data'
+import { leadStatuses, type ClientStatus, type CrmClient } from '@/lib/crm-types'
 import { StatusDot } from './status-badge'
 
 export type ClientAction =
   | { kind: 'view' }
   | { kind: 'edit' }
   | { kind: 'log-contact' }
-  | { kind: 'status'; status: LeadStatus }
+  | { kind: 'status'; status: ClientStatus }
   | { kind: 'copy-email' }
   | { kind: 'delete' }
 
-export function ClientActionsMenu({ client, onAction }: { client: Client; onAction: (action: ClientAction) => void }) {
+export function ClientActionsMenu({
+  client,
+  canEdit,
+  canDelete,
+  onAction,
+}: {
+  client: CrmClient
+  canEdit: boolean
+  canDelete: boolean
+  onAction: (action: ClientAction) => void
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -43,34 +53,42 @@ export function ClientActionsMenu({ client, onAction }: { client: Client; onActi
             <Eye aria-hidden="true" />
             View details
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => onAction({ kind: 'edit' })}>
-            <PencilLine aria-hidden="true" />
-            Edit client
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => onAction({ kind: 'log-contact' })}>
-            <CalendarPlus aria-hidden="true" />
-            Log contact today
-          </DropdownMenuItem>
+          {canEdit ? (
+            <>
+              <DropdownMenuItem onClick={() => onAction({ kind: 'edit' })}>
+                <PencilLine aria-hidden="true" />
+                Edit client
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onAction({ kind: 'log-contact' })}>
+                <CalendarPlus aria-hidden="true" />
+                Log contact today
+              </DropdownMenuItem>
+            </>
+          ) : null}
         </DropdownMenuGroup>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            <Tags aria-hidden="true" />
-            Change status
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="w-44 rounded-xl p-1.5">
-            <DropdownMenuRadioGroup
-              value={client.status}
-              onValueChange={(value) => onAction({ kind: 'status', status: value as LeadStatus })}
-            >
-              {leadStatuses.map((s) => (
-                <DropdownMenuRadioItem key={s} value={s}>
-                  <StatusDot status={s} />
-                  {s}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
+
+        {canEdit ? (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Tags aria-hidden="true" />
+              Change status
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-44 rounded-xl p-1.5">
+              <DropdownMenuRadioGroup
+                value={client.status}
+                onValueChange={(value) => onAction({ kind: 'status', status: value as ClientStatus })}
+              >
+                {leadStatuses.map((s) => (
+                  <DropdownMenuRadioItem key={s} value={s}>
+                    <StatusDot status={s} />
+                    {s}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ) : null}
+
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuItem
@@ -86,11 +104,16 @@ export function ClientActionsMenu({ client, onAction }: { client: Client; onActi
             Copy email
           </DropdownMenuItem>
         </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onClick={() => onAction({ kind: 'delete' })}>
-          <Trash2 aria-hidden="true" />
-          Delete client
-        </DropdownMenuItem>
+
+        {canDelete ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onClick={() => onAction({ kind: 'delete' })}>
+              <Trash2 aria-hidden="true" />
+              Delete client
+            </DropdownMenuItem>
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   )

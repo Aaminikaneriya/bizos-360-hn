@@ -1,9 +1,15 @@
 import { z } from 'zod'
 import { ClientModel } from '@/lib/models/client'
-import { MembershipModel } from '@/lib/models/membership'
 import { logActivity } from '@/lib/server/activity'
-import { created, handleApiError, ok } from '@/lib/server/api-response'
+import { ApiError, created, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
+import {
+  ISO_DATE_RE,
+  generateNextClientCode,
+  resolveWorkspaceMember,
+  serializeClient,
+  syncClientFollowUpNotification,
+} from '@/lib/server/crm'
 import { assertPlanLimit } from '@/lib/server/plan-limits'
 
 const createClientSchema = z.object({
@@ -19,50 +25,17 @@ const createClientSchema = z.object({
   website: z.string().trim().max(120).optional().default(''),
   employees: z.string().trim().max(30).optional().default(''),
   annualValue: z.number().min(0).optional().default(0),
-  followUpDue: z.string().optional(),
+  followUpDue: z
+    .string()
+    .regex(ISO_DATE_RE, 'Follow-up date must be YYYY-MM-DD.')
+    .optional()
+    .or(z.literal('')),
   notes: z.string().trim().max(2000).optional().default(''),
 })
 
-function serializeClient(doc: Record<string, unknown> & { _id: { toString(): string }; createdAt?: Date }) {
-  return {
-    id: doc._id.toString(),
-    code: doc.code,
-    name: doc.name,
-    company: doc.company,
-    email: doc.email,
-    phone: doc.phone || '',
-    address: doc.address || '',
-    type: doc.type,
-    status: doc.status,
-    managerId: doc.managerId ? String(doc.managerId) : '',
-    managerName: doc.managerName || 'Unassigned',
-    managerInitials: doc.managerInitials || 'TM',
-    industry: doc.industry || '—',
-    website: doc.website || '—',
-    employees: doc.employees || '—',
-    annualValue: Number(doc.annualValue || 0),
-    lastContact: doc.lastContact,
-    createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString().slice(0, 10) : String(doc.lastContact),
-    followUpDue: doc.followUpDue || undefined,
-    notes: doc.notes || '',
-    followUps: Array.isArray(doc.followUps)
-      ? doc.followUps.map((f: Record<string, unknown> & { _id?: { toString(): string } }) => ({
-          id: f._id?.toString() ?? '',
-          date: f.date,
-          channel: f.channel,
-          outcome: f.outcome,
-          done: Boolean(f.done),
-        }))
-      : [],
-    internalNotes: Array.isArray(doc.internalNotes)
-      ? doc.internalNotes.map((n: Record<string, unknown> & { _id?: { toString(): string } }) => ({
-          id: n._id?.toString() ?? '',
-          author: n.author,
-          date: n.date,
-          body: n.body,
-        }))
-      : [],
-  }
+function escapeCsvCell(value: unknown) {
+  const str = String(value ?? '')
+  return `"${str.replace(/"/g, '""')}"`
 }
 
 export async function GET(request: Request) {
@@ -73,40 +46,126 @@ export async function GET(request: Request) {
     const status = searchParams.get('status')
     const type = searchParams.get('type')
     const sort = searchParams.get('sort') || 'newest'
-    const page = Math.max(1, Number(searchParams.get('page') || '1'))
-    const limit = Math.min(100, Math.max(1, Number(searchParams.get('limit') || '50')))
+    const format = searchParams.get('format')
+    const page = Math.max(1, Number(searchParams.get('page') || '1') || 1)
+    const limit = Math.min(100, Math.max(1, Number(searchParams.get('limit') || '10') || 10))
 
     const filter: Record<string, unknown> = { workspaceId: ctx.workspace._id }
     if (status && status !== 'all') filter.status = status
     if (type && type !== 'all') filter.type = type
     if (q) {
       const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
-      filter.$or = [{ name: rx }, { company: rx }, { email: rx }, { code: rx }]
+      filter.$or = [{ name: rx }, { company: rx }, { email: rx }, { code: rx }, { industry: rx }]
     }
 
     const sortSpec: Record<string, 1 | -1> =
-      sort === 'name' ? { name: 1 } : sort === 'oldest' ? { createdAt: 1 } : { createdAt: -1 }
+      sort === 'name'
+        ? { name: 1 }
+        : sort === 'oldest'
+          ? { createdAt: 1 }
+          : sort === 'annualValue'
+            ? { annualValue: -1, createdAt: -1 }
+            : sort === 'lastContact'
+              ? { lastContact: -1, createdAt: -1 }
+              : sort === 'followUpDue'
+                ? { followUpDue: 1, createdAt: -1 }
+                : { createdAt: -1 }
 
-    const [clients, total, allForCounts] = await Promise.all([
+    if (format === 'csv') {
+      const exportRows = await ClientModel.find(filter).sort(sortSpec).limit(2000).lean()
+      const header = [
+        'Code',
+        'Name',
+        'Company',
+        'Email',
+        'Phone',
+        'Type',
+        'Status',
+        'Manager',
+        'Industry',
+        'Annual Value (USD)',
+        'Last Contact',
+        'Follow-up Due',
+      ]
+      const lines = [
+        header.map(escapeCsvCell).join(','),
+        ...exportRows.map((c) =>
+          [
+            c.code,
+            c.name,
+            c.company,
+            c.email,
+            c.phone,
+            c.type,
+            c.status,
+            c.managerName || 'Unassigned',
+            c.industry,
+            c.annualValue || 0,
+            c.lastContact,
+            c.followUpDue || '',
+          ]
+            .map(escapeCsvCell)
+            .join(','),
+        ),
+      ]
+      const todayIso = new Date().toISOString().slice(0, 10)
+      return new Response(lines.join('\n'), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="bizos-clients-${todayIso}.csv"`,
+        },
+      })
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10)
+    const monthPrefix = todayIso.slice(0, 7)
+
+    const [clients, total, allForStats] = await Promise.all([
       ClientModel.find(filter)
         .sort(sortSpec)
         .skip((page - 1) * limit)
         .limit(limit)
         .lean(),
       ClientModel.countDocuments(filter),
-      ClientModel.find({ workspaceId: ctx.workspace._id }).select('status followUpDue createdAt').lean(),
+      ClientModel.find({ workspaceId: ctx.workspace._id })
+        .select('status followUpDue annualValue createdAt')
+        .lean(),
     ])
 
+    const statusCounts: Record<string, number> = {}
+    let activeClients = 0
+    let newLeads = 0
+    let followUpsDue = 0
+    let addedThisMonth = 0
+    let totalAnnualValue = 0
+
+    for (const c of allForStats) {
+      statusCounts[c.status] = (statusCounts[c.status] ?? 0) + 1
+      if (c.status === 'Active') activeClients += 1
+      if (c.status === 'New') newLeads += 1
+      if (c.followUpDue && c.followUpDue <= todayIso) followUpsDue += 1
+      if (c.createdAt && new Date(c.createdAt).toISOString().startsWith(monthPrefix)) addedThisMonth += 1
+      totalAnnualValue += Number(c.annualValue || 0)
+    }
+
     return ok({
+      todayIso,
       clients: clients.map((c) => serializeClient(c as unknown as Record<string, unknown> & { _id: { toString(): string } })),
       total,
-      allCount: allForCounts.length,
-      statusCounts: allForCounts.reduce<Record<string, number>>((acc, c) => {
-        acc[c.status] = (acc[c.status] ?? 0) + 1
-        return acc
-      }, {}),
+      allCount: allForStats.length,
+      statusCounts,
+      summary: {
+        totalClients: allForStats.length,
+        activeClients,
+        newLeads,
+        followUpsDue,
+        addedThisMonth,
+        totalAnnualValue,
+      },
       page,
       limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
     })
   } catch (err) {
     return handleApiError(err)
@@ -118,16 +177,17 @@ export async function POST(request: Request) {
     const ctx = await requireAuth({ roles: ['Owner', 'Admin', 'Manager'] })
     await assertPlanLimit(ctx.workspace._id, 'clients')
 
-    const body = await request.json()
-    const parsed = createClientSchema.parse(body)
+    const parsed = createClientSchema.parse(await request.json())
 
-    const manager = parsed.managerId
-      ? await MembershipModel.findOne({ _id: parsed.managerId, workspaceId: ctx.workspace._id })
-      : ctx.membership
+    const duplicate = await ClientModel.findOne({ workspaceId: ctx.workspace._id, email: parsed.email }).lean()
+    if (duplicate) {
+      throw new ApiError('A client with this email already exists in your workspace.', 409)
+    }
 
-    const count = await ClientModel.countDocuments({ workspaceId: ctx.workspace._id })
-    const code = `C-${1043 + count}`
+    const manager = await resolveWorkspaceMember(ctx.workspace._id, parsed.managerId, ctx.membership)
+    const code = await generateNextClientCode(ctx.workspace._id)
     const todayIso = new Date().toISOString().slice(0, 10)
+    const followUpDue = parsed.followUpDue || undefined
 
     const createdDoc = await ClientModel.create({
       workspaceId: ctx.workspace._id,
@@ -139,23 +199,36 @@ export async function POST(request: Request) {
       address: parsed.address,
       type: parsed.type,
       status: parsed.status,
-      managerId: manager?._id ?? ctx.membership._id,
-      managerName: manager?.name ?? ctx.user.name,
-      managerInitials: manager?.initials ?? ctx.user.avatarInitials,
+      managerId: manager._id,
+      managerName: manager.name,
+      managerInitials: manager.initials,
       industry: parsed.industry,
       website: parsed.website,
       employees: parsed.employees,
       annualValue: parsed.annualValue,
       lastContact: todayIso,
-      followUpDue: parsed.followUpDue || undefined,
+      followUpDue,
       notes: parsed.notes,
-      followUps: parsed.followUpDue
-        ? [{ date: parsed.followUpDue, channel: 'Call', outcome: 'Scheduled follow-up', done: false }]
+      followUps: followUpDue
+        ? [{ date: followUpDue, channel: 'Call', outcome: 'Scheduled follow-up', done: false }]
         : [],
       internalNotes: parsed.notes
         ? [{ author: ctx.user.name, date: todayIso, body: parsed.notes }]
         : [],
     })
+
+    if (followUpDue) {
+      await syncClientFollowUpNotification({
+        workspaceId: ctx.workspace._id,
+        clientId: createdDoc._id.toString(),
+        company: createdDoc.company,
+        clientName: createdDoc.name,
+        ownerId: manager._id,
+        ownerName: manager.name,
+        ownerInitials: manager.initials,
+        followUpDue,
+      })
+    }
 
     await logActivity({
       workspaceId: ctx.workspace._id,
@@ -165,6 +238,7 @@ export async function POST(request: Request) {
       action: 'added a new client',
       target: parsed.company,
       type: 'client',
+      metadata: { clientId: createdDoc._id.toString() },
     })
 
     return created({

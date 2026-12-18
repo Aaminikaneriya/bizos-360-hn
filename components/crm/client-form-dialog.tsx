@@ -1,10 +1,17 @@
 'use client'
 
-import { useState } from 'react'
 import { UserPlus } from 'lucide-react'
+import { useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { clientTypes, leadStatuses, managers, type Client, type ClientType, type LeadStatus, type ManagerId } from '@/lib/crm-data'
+import {
+  clientTypes,
+  leadStatuses,
+  type ClientStatus,
+  type ClientType,
+  type CrmClient,
+  type CrmMemberOption,
+} from '@/lib/crm-types'
 import { StatusDot } from './status-badge'
 
 export type ClientFormValues = {
@@ -14,28 +21,23 @@ export type ClientFormValues = {
   phone: string
   address: string
   type: ClientType
-  status: LeadStatus
-  managerId: ManagerId
+  status: ClientStatus
+  managerId: string
+  industry: string
+  website: string
+  employees: string
+  annualValue: number
+  followUpDue: string
   notes: string
-}
-
-const emptyValues: ClientFormValues = {
-  name: '',
-  company: '',
-  email: '',
-  phone: '',
-  address: '',
-  type: 'SMB',
-  status: 'New',
-  managerId: 'ao',
-  notes: '',
 }
 
 type ClientFormDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
-  editing: Client | null
-  onSubmit: (values: ClientFormValues) => void
+  editing: CrmClient | null
+  members: CrmMemberOption[]
+  defaultManagerId?: string
+  onSubmit: (values: ClientFormValues) => Promise<void>
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -79,7 +81,19 @@ function Field({
   )
 }
 
-function ClientForm({ editing, onSubmit, onCancel }: { editing: Client | null; onSubmit: (v: ClientFormValues) => void; onCancel: () => void }) {
+function ClientForm({
+  editing,
+  members,
+  defaultManagerId,
+  onSubmit,
+  onCancel,
+}: {
+  editing: CrmClient | null
+  members: CrmMemberOption[]
+  defaultManagerId?: string
+  onSubmit: (v: ClientFormValues) => Promise<void>
+  onCancel: () => void
+}) {
   const [values, setValues] = useState<ClientFormValues>(() =>
     editing
       ? {
@@ -90,19 +104,42 @@ function ClientForm({ editing, onSubmit, onCancel }: { editing: Client | null; o
           address: editing.address,
           type: editing.type,
           status: editing.status,
-          managerId: editing.managerId,
+          managerId: editing.managerId || defaultManagerId || members[0]?.id || '',
+          industry: editing.industry === '—' ? '' : editing.industry,
+          website: editing.website === '—' ? '' : editing.website,
+          employees: editing.employees === '—' ? '' : editing.employees,
+          annualValue: editing.annualValue || 0,
+          followUpDue: editing.followUpDue || '',
           notes: editing.notes,
         }
-      : emptyValues,
+      : {
+          name: '',
+          company: '',
+          email: '',
+          phone: '',
+          address: '',
+          type: 'SMB',
+          status: 'New',
+          managerId: defaultManagerId || members[0]?.id || '',
+          industry: '',
+          website: '',
+          employees: '',
+          annualValue: 0,
+          followUpDue: '',
+          notes: '',
+        },
   )
   const [errors, setErrors] = useState<Partial<Record<keyof ClientFormValues, string>>>({})
+  const [submitError, setSubmitError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
   const set = <K extends keyof ClientFormValues>(key: K, value: ClientFormValues[K]) => {
     setValues((v) => ({ ...v, [key]: value }))
     if (errors[key]) setErrors((e) => ({ ...e, [key]: undefined }))
+    if (submitError) setSubmitError('')
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     const next: typeof errors = {}
     if (values.name.trim().length < 2) next.name = 'Enter the client’s full name.'
@@ -114,18 +151,35 @@ function ClientForm({ editing, onSubmit, onCancel }: { editing: Client | null; o
       document.getElementById(`client-${Object.keys(next)[0]}`)?.focus()
       return
     }
-    onSubmit({
-      ...values,
-      name: values.name.trim(),
-      company: values.company.trim(),
-      email: values.email.trim().toLowerCase(),
-      phone: values.phone.trim(),
-      address: values.address.trim(),
-      notes: values.notes.trim(),
-    })
+
+    setSubmitting(true)
+    setSubmitError('')
+    try {
+      await onSubmit({
+        ...values,
+        name: values.name.trim(),
+        company: values.company.trim(),
+        email: values.email.trim().toLowerCase(),
+        phone: values.phone.trim(),
+        address: values.address.trim(),
+        industry: values.industry.trim(),
+        website: values.website.trim(),
+        employees: values.employees.trim(),
+        annualValue: Math.max(0, Number(values.annualValue) || 0),
+        followUpDue: values.followUpDue.trim(),
+        notes: values.notes.trim(),
+      })
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Unable to save client.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
-  const textInput = (key: 'name' | 'company' | 'email' | 'phone' | 'address', props: React.InputHTMLAttributes<HTMLInputElement>) => (
+  const textInput = (
+    key: 'name' | 'company' | 'email' | 'phone' | 'address' | 'industry' | 'website' | 'employees',
+    props: React.InputHTMLAttributes<HTMLInputElement>,
+  ) => (
     <input
       id={`client-${key}`}
       value={values[key]}
@@ -140,6 +194,12 @@ function ClientForm({ editing, onSubmit, onCancel }: { editing: Client | null; o
   return (
     <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
       <div className="scrollbar-thin grid flex-1 grid-cols-1 gap-x-4 gap-y-4 overflow-y-auto px-6 py-5 sm:grid-cols-2">
+        {submitError ? (
+          <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive sm:col-span-2">
+            {submitError}
+          </p>
+        ) : null}
+
         <p className="font-mono text-[10px] tracking-[0.14em] text-muted-foreground uppercase sm:col-span-2">Contact</p>
         <Field id="client-name" label="Full name" required error={errors.name}>
           {textInput('name', { placeholder: 'e.g. Naledi Dube', autoComplete: 'name', required: true })}
@@ -158,7 +218,7 @@ function ClientForm({ editing, onSubmit, onCancel }: { editing: Client | null; o
         </Field>
 
         <p className="mt-2 font-mono text-[10px] tracking-[0.14em] text-muted-foreground uppercase sm:col-span-2">
-          Pipeline
+          Pipeline &amp; Profile
         </p>
         <Field id="client-type" label="Client type">
           <Select value={values.type} onValueChange={(v) => v && set('type', v as ClientType)}>
@@ -174,8 +234,8 @@ function ClientForm({ editing, onSubmit, onCancel }: { editing: Client | null; o
             </SelectContent>
           </Select>
         </Field>
-        <Field id="client-status" label="Lead status">
-          <Select value={values.status} onValueChange={(v) => v && set('status', v as LeadStatus)}>
+        <Field id="client-status" label="Status">
+          <Select value={values.status} onValueChange={(v) => v && set('status', v as ClientStatus)}>
             <SelectTrigger id="client-status" className={selectClass}>
               <SelectValue />
             </SelectTrigger>
@@ -189,17 +249,17 @@ function ClientForm({ editing, onSubmit, onCancel }: { editing: Client | null; o
             </SelectContent>
           </Select>
         </Field>
-        <Field id="client-manager" label="Assigned manager" className="sm:col-span-2">
+        <Field id="client-manager" label="Assigned manager">
           <Select
-            items={Object.fromEntries(managers.map((m) => [m.id, m.name]))}
+            items={Object.fromEntries(members.map((m) => [m.id, m.name]))}
             value={values.managerId}
-            onValueChange={(v) => v && set('managerId', v as ManagerId)}
+            onValueChange={(v) => v && set('managerId', v)}
           >
             <SelectTrigger id="client-manager" className={selectClass}>
-              <SelectValue />
+              <SelectValue placeholder="Select manager" />
             </SelectTrigger>
             <SelectContent>
-              {managers.map((m) => (
+              {members.map((m) => (
                 <SelectItem key={m.id} value={m.id}>
                   {m.name}
                 </SelectItem>
@@ -207,13 +267,43 @@ function ClientForm({ editing, onSubmit, onCancel }: { editing: Client | null; o
             </SelectContent>
           </Select>
         </Field>
+        <Field id="client-annualValue" label="Annual value (USD)">
+          <input
+            id="client-annualValue"
+            type="number"
+            min="0"
+            value={values.annualValue || ''}
+            onChange={(e) => set('annualValue', Number(e.target.value) || 0)}
+            placeholder="0"
+            className={inputClass}
+          />
+        </Field>
+        <Field id="client-industry" label="Industry">
+          {textInput('industry', { placeholder: 'e.g. Healthcare, FinTech' })}
+        </Field>
+        <Field id="client-website" label="Website">
+          {textInput('website', { placeholder: 'company.com' })}
+        </Field>
+        <Field id="client-employees" label="Company size">
+          {textInput('employees', { placeholder: 'e.g. 250' })}
+        </Field>
+        <Field id="client-followUpDue" label="Next follow-up">
+          <input
+            id="client-followUpDue"
+            type="date"
+            value={values.followUpDue}
+            onChange={(e) => set('followUpDue', e.target.value)}
+            className={inputClass}
+          />
+        </Field>
+
         <Field id="client-notes" label="Notes" className="sm:col-span-2">
           <textarea
             id="client-notes"
             rows={3}
             value={values.notes}
             onChange={(e) => set('notes', e.target.value)}
-            maxLength={1000}
+            maxLength={2000}
             placeholder="Context, preferences, next steps…"
             className={`${inputClass} h-auto resize-none py-2.5 leading-relaxed`}
           />
@@ -230,19 +320,27 @@ function ClientForm({ editing, onSubmit, onCancel }: { editing: Client | null; o
         </button>
         <button
           type="submit"
-          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-(--shadow-lift) transition-all hover:bg-primary/90"
+          disabled={submitting}
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-(--shadow-lift) transition-all hover:bg-primary/90 disabled:opacity-60"
         >
-          {editing ? 'Save Changes' : 'Save Client'}
+          {submitting ? 'Saving…' : editing ? 'Save Changes' : 'Save Client'}
         </button>
       </div>
     </form>
   )
 }
 
-export function ClientFormDialog({ open, onOpenChange, editing, onSubmit }: ClientFormDialogProps) {
+export function ClientFormDialog({
+  open,
+  onOpenChange,
+  editing,
+  members,
+  defaultManagerId,
+  onSubmit,
+}: ClientFormDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[min(92dvh,760px)] flex-col gap-0 overflow-hidden rounded-2xl p-0 ring-border sm:max-w-2xl">
+      <DialogContent className="flex max-h-[min(92dvh,800px)] flex-col gap-0 overflow-hidden rounded-2xl p-0 ring-border sm:max-w-2xl">
         <DialogHeader className="flex-row items-start gap-4 border-b border-border px-6 pt-6 pb-5">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-primary">
             <UserPlus className="size-5" strokeWidth={1.75} aria-hidden="true" />
@@ -256,7 +354,16 @@ export function ClientFormDialog({ open, onOpenChange, editing, onSubmit }: Clie
             </DialogDescription>
           </div>
         </DialogHeader>
-        {open ? <ClientForm key={editing?.id ?? 'new'} editing={editing} onSubmit={onSubmit} onCancel={() => onOpenChange(false)} /> : null}
+        {open ? (
+          <ClientForm
+            key={editing?.id ?? 'new'}
+            editing={editing}
+            members={members}
+            defaultManagerId={defaultManagerId}
+            onSubmit={onSubmit}
+            onCancel={() => onOpenChange(false)}
+          />
+        ) : null}
       </DialogContent>
     </Dialog>
   )
