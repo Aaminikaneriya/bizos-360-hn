@@ -11,6 +11,7 @@ const inputClass =
 
 export function ResetPasswordForm() {
   const [email, setEmail] = useState('')
+  const [token, setToken] = useState('')
   const [otp, setOtp] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -21,22 +22,28 @@ export function ResetPasswordForm() {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    const paramEmail = params.get('email')
-    const devOtp = params.get('devOtp')
-    if (paramEmail) setEmail(paramEmail)
-    if (devOtp) setOtp(devOtp)
+    queueMicrotask(() => {
+      const params = new URLSearchParams(window.location.search)
+      const paramEmail = params.get('email')
+      const paramToken = params.get('token')
+      const devOtp = params.get('devOtp')
+      if (paramEmail) setEmail(paramEmail)
+      if (paramToken) setToken(paramToken)
+      if (devOtp) setOtp(devOtp)
+    })
   }, [])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!email.trim()) {
-      setError('Email address is required.')
-      return
-    }
-    if (!/^\d{6}$/.test(otp.trim())) {
-      setError('Enter the 6-digit reset OTP.')
-      return
+    if (!token) {
+      if (!email.trim()) {
+        setError('Email address is required.')
+        return
+      }
+      if (!/^\d{6}$/.test(otp.trim())) {
+        setError('Enter the 6-digit reset code.')
+        return
+      }
     }
     if (newPassword.length < 8) {
       setError('New password must be at least 8 characters.')
@@ -50,14 +57,25 @@ export function ResetPasswordForm() {
     setError('')
     setLoading(true)
     try {
-      await apiFetch('/api/auth/reset-password', {
+      const payload = token
+        ? {
+            token,
+            ...(email.trim() ? { email: email.trim().toLowerCase() } : {}),
+            newPassword,
+            confirmPassword,
+          }
+        : {
+            email: email.trim().toLowerCase(),
+            otp: otp.trim(),
+            newPassword,
+            confirmPassword,
+          }
+
+      const res = await apiFetch<{ email: string }>('/api/auth/reset-password', {
         method: 'POST',
-        body: JSON.stringify({
-          email: email.trim().toLowerCase(),
-          otp: otp.trim(),
-          newPassword,
-        }),
+        body: JSON.stringify(payload),
       })
+      if (res.email) setEmail(res.email)
       setDone(true)
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to reset password.')
@@ -76,7 +94,7 @@ export function ResetPasswordForm() {
           <div className="flex flex-col gap-2">
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">Password updated</h1>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Your password for <span className="font-semibold text-foreground">{email}</span> has been reset.
+              Your password for <span className="font-semibold text-foreground">{email || 'your account'}</span> has been reset.
             </p>
           </div>
           <Link
@@ -98,7 +116,9 @@ export function ResetPasswordForm() {
             </p>
             <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">Reset password</h1>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Verify your 6-digit OTP and enter a new password.
+              {token
+                ? 'Your secure recovery link is attached. Choose a new password below.'
+                : 'Enter your 6-digit recovery code and choose a new password.'}
             </p>
           </div>
 
@@ -109,34 +129,42 @@ export function ResetPasswordForm() {
               </p>
             ) : null}
 
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="rp-email" className="text-xs font-semibold text-foreground">
-                Work email
-              </label>
-              <input
-                id="rp-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@company.com"
-                className={inputClass}
-              />
-            </div>
+            {!token ? (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="rp-email" className="text-xs font-semibold text-foreground">
+                    Work email
+                  </label>
+                  <input
+                    id="rp-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@company.com"
+                    className={inputClass}
+                  />
+                </div>
 
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="rp-otp" className="text-xs font-semibold text-foreground">
-                6-digit reset OTP
-              </label>
-              <input
-                id="rp-otp"
-                inputMode="numeric"
-                maxLength={6}
-                value={otp}
-                onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="000000"
-                className={cn(inputClass, 'font-mono tracking-[0.25em]')}
-              />
-            </div>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="rp-otp" className="text-xs font-semibold text-foreground">
+                    6-digit reset OTP
+                  </label>
+                  <input
+                    id="rp-otp"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="000000"
+                    className={cn(inputClass, 'font-mono tracking-[0.25em]')}
+                  />
+                </div>
+              </>
+            ) : email ? (
+              <div className="rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground">
+                Resetting password for <strong className="text-foreground">{email}</strong>
+              </div>
+            ) : null}
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="rp-new" className="text-xs font-semibold text-foreground">
@@ -218,7 +246,7 @@ export function ResetPasswordForm() {
           Back to Sign in
         </Link>
         <Link href="/forgot-password" className="hover:text-foreground">
-          Request another code
+          Request another link
         </Link>
       </div>
     </div>

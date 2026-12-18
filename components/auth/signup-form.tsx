@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { apiFetch, ApiClientError } from '@/lib/client/api'
-import { refreshSession } from '@/lib/client/session'
 import { cn } from '@/lib/utils'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -29,15 +28,18 @@ export function SignupForm() {
   const [company, setCompany] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
   const [agreed, setAgreed] = useState(true)
   const [loading, setLoading] = useState(false)
-  const [success, setSuccess] = useState(false)
+  const [successMsg, setSuccessMsg] = useState('')
   const [errors, setErrors] = useState<{
     name?: string
     company?: string
     email?: string
     password?: string
+    confirmPassword?: string
     agreed?: string
     form?: string
   }>({})
@@ -47,13 +49,14 @@ export function SignupForm() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (loading || success) return
+    if (loading || successMsg) return
 
     const next: typeof errors = {}
     if (name.trim().length < 2) next.name = 'Enter your full name.'
     if (company.trim().length < 2) next.company = 'Enter your company or workspace name.'
     if (!EMAIL_PATTERN.test(email.trim())) next.email = 'Enter a valid work email address.'
     if (password.length < 8) next.password = 'Use at least 8 characters for your password.'
+    if (confirmPassword !== password) next.confirmPassword = 'Passwords do not match.'
     if (!agreed) next.agreed = 'Please accept the terms to continue.'
 
     if (Object.keys(next).length > 0) {
@@ -67,7 +70,7 @@ export function SignupForm() {
     try {
       const res = await apiFetch<{
         user: { email: string }
-        emailDelivery: { sent: boolean; devMode: boolean; devOtp?: string }
+        emailDelivery: { sent: boolean; configured: boolean; devMode: boolean; devOtp?: string; message: string }
       }>('/api/auth/signup', {
         method: 'POST',
         body: JSON.stringify({
@@ -75,13 +78,16 @@ export function SignupForm() {
           company: company.trim(),
           email: email.trim().toLowerCase(),
           password,
+          confirmPassword,
         }),
       })
-      await refreshSession(true)
-      setSuccess(true)
+      setSuccessMsg(res.emailDelivery.message)
       const params = new URLSearchParams({ email: res.user.email })
       if (res.emailDelivery.devMode && res.emailDelivery.devOtp) {
         params.set('devOtp', res.emailDelivery.devOtp)
+      }
+      if (!res.emailDelivery.sent) {
+        params.set('deliveryWarning', res.emailDelivery.message)
       }
       router.push(`/verify-email?${params.toString()}`)
     } catch (err) {
@@ -98,7 +104,7 @@ export function SignupForm() {
         <p className="font-mono text-[11px] font-medium tracking-[0.14em] text-gold-foreground uppercase">Workspace Onboarding</p>
         <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">Create your workspace</h1>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Provision your isolated company workspace with real MongoDB persistence and OTP verification.
+          Provision your isolated company workspace with MongoDB persistence and email verification.
         </p>
       </div>
 
@@ -112,13 +118,13 @@ export function SignupForm() {
         </div>
       ) : null}
 
-      {success ? (
+      {successMsg ? (
         <div
           role="status"
           className="mt-5 flex items-center gap-2 rounded-xl border border-primary/25 bg-secondary px-3.5 py-2.5 text-xs font-semibold text-primary"
         >
           <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-          Workspace created for {company}! Redirecting to email verification…
+          Account created for {company}! {successMsg}
         </div>
       ) : null}
 
@@ -183,51 +189,84 @@ export function SignupForm() {
           {errors.email ? <p className="text-xs text-destructive">{errors.email}</p> : null}
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="signup-password" className="text-xs font-semibold text-foreground">
-            Password
-          </label>
-          <div className="relative">
-            <input
-              id="signup-password"
-              type={showPassword ? 'text' : 'password'}
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value)
-                if (errors.password) setErrors((p) => ({ ...p, password: undefined }))
-              }}
-              placeholder="Minimum 8 characters"
-              aria-invalid={Boolean(errors.password)}
-              className={cn(inputClass, 'pr-11')}
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword((s) => !s)}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-              className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              {showPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
-            </button>
-          </div>
-          {password ? (
-            <div className="mt-1 flex items-center gap-2">
-              <div className="grid flex-1 grid-cols-4 gap-1">
-                {[1, 2, 3, 4].map((lvl) => (
-                  <span
-                    key={lvl}
-                    className={cn(
-                      'h-1.5 rounded-full transition-colors',
-                      score >= lvl ? (score <= 1 ? 'bg-destructive' : score === 2 ? 'bg-gold' : 'bg-primary') : 'bg-muted',
-                    )}
-                  />
-                ))}
-              </div>
-              <span className="font-mono text-[11px] font-medium text-muted-foreground">{strengthLabel}</span>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="signup-password" className="text-xs font-semibold text-foreground">
+              Password
+            </label>
+            <div className="relative">
+              <input
+                id="signup-password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value)
+                  if (errors.password) setErrors((p) => ({ ...p, password: undefined }))
+                }}
+                placeholder="Minimum 8 characters"
+                aria-invalid={Boolean(errors.password)}
+                className={cn(inputClass, 'pr-11')}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((s) => !s)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                {showPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+              </button>
             </div>
-          ) : null}
-          {errors.password ? <p className="text-xs text-destructive">{errors.password}</p> : null}
+            {errors.password ? <p className="text-xs text-destructive">{errors.password}</p> : null}
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="signup-confirm" className="text-xs font-semibold text-foreground">
+              Confirm password
+            </label>
+            <div className="relative">
+              <input
+                id="signup-confirm"
+                type={showConfirm ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value)
+                  if (errors.confirmPassword) setErrors((p) => ({ ...p, confirmPassword: undefined }))
+                }}
+                placeholder="Re-enter password"
+                aria-invalid={Boolean(errors.confirmPassword)}
+                className={cn(inputClass, 'pr-11')}
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirm((s) => !s)}
+                aria-label={showConfirm ? 'Hide confirm password' : 'Show confirm password'}
+                className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                {showConfirm ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+              </button>
+            </div>
+            {errors.confirmPassword ? <p className="text-xs text-destructive">{errors.confirmPassword}</p> : null}
+          </div>
         </div>
+
+        {password ? (
+          <div className="flex items-center gap-2">
+            <div className="grid flex-1 grid-cols-4 gap-1">
+              {[1, 2, 3, 4].map((lvl) => (
+                <span
+                  key={lvl}
+                  className={cn(
+                    'h-1.5 rounded-full transition-colors',
+                    score >= lvl ? (score <= 1 ? 'bg-destructive' : score === 2 ? 'bg-gold' : 'bg-primary') : 'bg-muted',
+                  )}
+                />
+              ))}
+            </div>
+            <span className="font-mono text-[11px] font-medium text-muted-foreground">{strengthLabel}</span>
+          </div>
+        ) : null}
 
         <div className="flex flex-col gap-1">
           <label className="flex cursor-pointer items-start gap-2.5 text-xs text-muted-foreground">
@@ -246,7 +285,7 @@ export function SignupForm() {
 
         <button
           type="submit"
-          disabled={loading || success}
+          disabled={loading || Boolean(successMsg)}
           className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-(--shadow-lift) transition-all hover:-translate-y-px hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-70"
         >
           {loading ? (

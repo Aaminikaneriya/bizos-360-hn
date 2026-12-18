@@ -1,6 +1,9 @@
-import { MemberAvatar } from '@/components/tasks/task-primitives'
+import {
+  projectStatusLabels,
+  type ProjectStatus,
+  type TeamMemberSummary,
+} from '@/lib/project-types'
 import { cn } from '@/lib/utils'
-import { projectStatusLabels, type ProjectStatus } from '@/lib/projects-data'
 
 const statusStyles: Record<ProjectStatus, { badge: string; dot: string }> = {
   planning: { badge: 'bg-muted text-muted-foreground', dot: 'bg-muted-foreground/60' },
@@ -10,7 +13,7 @@ const statusStyles: Record<ProjectStatus, { badge: string; dot: string }> = {
 }
 
 export function ProjectStatusBadge({ status, className }: { status: ProjectStatus; className?: string }) {
-  const style = statusStyles[status]
+  const style = statusStyles[status] ?? statusStyles.planning
   return (
     <span
       className={cn(
@@ -56,13 +59,38 @@ export function ProgressBar({
   )
 }
 
-export function AvatarStack({ memberIds, max = 4 }: { memberIds: string[]; max?: number }) {
-  const shown = memberIds.slice(0, max)
-  const rest = memberIds.length - shown.length
+export function ProjectMemberAvatar({
+  name,
+  initials,
+  size = 'md',
+  className,
+}: {
+  name: string
+  initials: string
+  size?: 'sm' | 'md'
+  className?: string
+}) {
+  return (
+    <span
+      title={name}
+      className={cn(
+        'flex shrink-0 items-center justify-center rounded-full bg-muted font-semibold text-foreground ring-1 ring-border',
+        size === 'sm' ? 'size-6 text-[9px]' : 'size-7 text-[10px]',
+        className,
+      )}
+    >
+      {initials || 'TM'}
+    </span>
+  )
+}
+
+export function AvatarStack({ members, max = 4 }: { members: TeamMemberSummary[]; max?: number }) {
+  const shown = members.slice(0, max)
+  const rest = members.length - shown.length
   return (
     <div className="flex items-center -space-x-1.5">
-      {shown.map((id) => (
-        <MemberAvatar key={id} memberId={id} size="sm" className="ring-2 ring-card" />
+      {shown.map((m) => (
+        <ProjectMemberAvatar key={m.id} name={m.name} initials={m.initials} size="sm" className="ring-2 ring-card" />
       ))}
       {rest > 0 ? (
         <span className="flex size-6 items-center justify-center rounded-full bg-secondary font-mono text-[9px] font-semibold text-primary ring-2 ring-card">

@@ -2,13 +2,33 @@
 
 import { LayoutGrid, List, RotateCcw, Search } from 'lucide-react'
 import { FieldSelect } from '@/components/tasks/task-primitives'
+import {
+  projectSortOptions,
+  projectStatusLabels,
+  projectStatusOrder,
+  type ProjectClientOption,
+  type ProjectMemberOption,
+  type ProjectSortOption,
+  type ProjectView,
+} from '@/lib/project-types'
+import { priorityLabels, priorityOrder } from '@/lib/tasks-data'
 import { cn } from '@/lib/utils'
-import { members, priorityLabels, priorityOrder } from '@/lib/tasks-data'
-import { clients, projectStatusLabels, projectStatusOrder, type ProjectView } from '@/lib/projects-data'
 
-export type ProjectFilters = { status: string; priority: string; client: string; manager: string }
+export type ProjectFilters = {
+  status: string
+  priority: string
+  client: string
+  manager: string
+  sort: ProjectSortOption
+}
 
-export const emptyProjectFilters: ProjectFilters = { status: 'all', priority: 'all', client: 'all', manager: 'all' }
+export const emptyProjectFilters: ProjectFilters = {
+  status: 'all',
+  priority: 'all',
+  client: 'all',
+  manager: 'all',
+  sort: 'newest',
+}
 
 const views: { value: ProjectView; label: string; icon: typeof List }[] = [
   { value: 'grid', label: 'Grid', icon: LayoutGrid },
@@ -22,6 +42,8 @@ export function ProjectToolbar({
   onQueryChange,
   filters,
   onFiltersChange,
+  clients,
+  members,
   resultCount,
   totalCount,
 }: {
@@ -31,12 +53,19 @@ export function ProjectToolbar({
   onQueryChange: (q: string) => void
   filters: ProjectFilters
   onFiltersChange: (f: ProjectFilters) => void
+  clients: ProjectClientOption[]
+  members: ProjectMemberOption[]
   resultCount: number
   totalCount: number
 }) {
-  const set = (key: keyof ProjectFilters, value: string) => onFiltersChange({ ...filters, [key]: value })
-  const activeCount = Object.values(filters).filter((v) => v !== 'all').length
-  const isFiltered = activeCount > 0 || query.trim().length > 0
+  const set = <K extends keyof ProjectFilters>(key: K, value: ProjectFilters[K]) =>
+    onFiltersChange({ ...filters, [key]: value })
+  const isFiltered =
+    filters.status !== 'all' ||
+    filters.priority !== 'all' ||
+    filters.client !== 'all' ||
+    filters.manager !== 'all' ||
+    query.trim().length > 0
 
   return (
     <div className="reveal flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-(--shadow-card)" style={{ animationDelay: '260ms' }}>
@@ -51,12 +80,12 @@ export function ProjectToolbar({
             type="search"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="Search by name, code or client…"
+            placeholder="Search by name, code, manager or client…"
             className="h-10 w-full rounded-lg border border-border bg-background pr-3 pl-9 text-sm text-foreground transition-all placeholder:text-muted-foreground focus:border-primary/40 focus:bg-card focus:ring-4 focus:ring-secondary focus:outline-none"
           />
         </div>
 
-        <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-5">
           <FieldSelect
             ariaLabel="Filter by status"
             value={filters.status}
@@ -76,7 +105,7 @@ export function ProjectToolbar({
             value={filters.client}
             onChange={(v) => set('client', v)}
             className="h-10"
-            options={[{ value: 'all', label: 'All clients' }, ...clients.map((c) => ({ value: c.id, label: c.name }))]}
+            options={[{ value: 'all', label: 'All clients' }, ...clients.map((c) => ({ value: c.id, label: c.company || c.name }))]}
           />
           <FieldSelect
             ariaLabel="Filter by project manager"
@@ -84,6 +113,13 @@ export function ProjectToolbar({
             onChange={(v) => set('manager', v)}
             className="h-10"
             options={[{ value: 'all', label: 'All managers' }, ...members.map((m) => ({ value: m.id, label: m.name }))]}
+          />
+          <FieldSelect<ProjectSortOption>
+            ariaLabel="Sort projects"
+            value={filters.sort}
+            onChange={(v) => set('sort', v)}
+            className="col-span-2 h-10 sm:col-span-1"
+            options={projectSortOptions.map((o) => ({ value: o.value, label: o.label }))}
           />
         </div>
 
@@ -118,7 +154,7 @@ export function ProjectToolbar({
           <button
             type="button"
             onClick={() => {
-              onFiltersChange(emptyProjectFilters)
+              onFiltersChange({ ...emptyProjectFilters, sort: filters.sort })
               onQueryChange('')
             }}
             className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-primary transition-colors hover:bg-secondary"

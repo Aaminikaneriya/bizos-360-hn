@@ -16,6 +16,7 @@ export type SessionPayload = {
   sub: string
   workspaceId: string
   rememberMe?: boolean
+  emailVerified?: boolean
 }
 
 function getJwtSecretBytes() {
@@ -41,6 +42,10 @@ export function generateOtpCode() {
   return String(crypto.randomInt(100000, 999999))
 }
 
+export function generateSecureToken() {
+  return crypto.randomBytes(32).toString('hex')
+}
+
 export function hashSecretToken(token: string) {
   return crypto.createHash('sha256').update(token).digest('hex')
 }
@@ -57,7 +62,11 @@ export function makeInitials(name: string) {
 }
 
 export async function signSessionToken(payload: SessionPayload, rememberMe = true) {
-  return new SignJWT({ workspaceId: payload.workspaceId, rememberMe })
+  return new SignJWT({
+    workspaceId: payload.workspaceId,
+    rememberMe,
+    emailVerified: payload.emailVerified ?? true,
+  })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(payload.sub)
     .setIssuedAt()
@@ -73,6 +82,7 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
       sub: payload.sub,
       workspaceId: payload.workspaceId,
       rememberMe: Boolean(payload.rememberMe),
+      emailVerified: payload.emailVerified === undefined ? true : Boolean(payload.emailVerified),
     }
   } catch {
     return null
@@ -112,12 +122,12 @@ export async function getOptionalAuthContext(): Promise<AuthContext | null> {
   if (!raw) return null
 
   const payload = await verifySessionToken(raw)
-  if (!payload) return null
+  if (!payload || payload.emailVerified === false) return null
 
   await connectToDatabase()
 
   const user = (await UserModel.findById(payload.sub)) as UserDoc | null
-  if (!user) return null
+  if (!user || !user.emailVerified) return null
 
   const workspaceId = user.activeWorkspaceId?.toString() || payload.workspaceId
   const membership = (await MembershipModel.findOne({

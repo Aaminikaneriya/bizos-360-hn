@@ -7,22 +7,27 @@ import { WorkspaceModel } from '@/lib/models/workspace'
 import { logActivity } from '@/lib/server/activity'
 import { ApiError, created, fail, handleApiError } from '@/lib/server/api-response'
 import {
-  attachSessionCookie,
   generateOtpCode,
+  generateSecureToken,
   hashPassword,
   hashSecretToken,
   makeInitials,
-  signSessionToken,
 } from '@/lib/server/auth'
-import { sendOtpEmail } from '@/lib/server/email'
+import { resolveAppBaseUrl, sendAuthEmail } from '@/lib/server/email'
 import { checkRateLimit, getClientIp } from '@/lib/server/rate-limit'
 
-const signupSchema = z.object({
-  name: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(120),
-  company: z.string().trim().min(2, 'Company name must be at least 2 characters.').max(120),
-  email: z.string().trim().email('Enter a valid work email address.').toLowerCase(),
-  password: z.string().min(8, 'Password must be at least 8 characters.').max(128),
-})
+const signupSchema = z
+  .object({
+    name: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(120),
+    company: z.string().trim().min(2, 'Company name must be at least 2 characters.').max(120).optional(),
+    email: z.string().trim().email('Enter a valid work email address.').toLowerCase(),
+    password: z.string().min(8, 'Password must be at least 8 characters.').max(128),
+    confirmPassword: z.string().optional(),
+  })
+  .refine((data) => data.confirmPassword === undefined || data.password === data.confirmPassword, {
+    message: 'Passwords do not match.',
+    path: ['confirmPassword'],
+  })
 
 function slugify(input: string) {
   return (
@@ -44,6 +49,7 @@ export async function POST(request: Request) {
 
     const body = await request.json()
     const parsed = signupSchema.parse(body)
+    const companyName = parsed.company || `${parsed.name.split(/\s+/)[0]}'s Workspace`
 
     await connectToDatabase()
 
@@ -54,8 +60,9 @@ export async function POST(request: Request) {
 
     const passwordHash = await hashPassword(parsed.password)
     const otp = generateOtpCode()
-    const otpHash = hashSecretToken(otp)
+    const rawVerifyToken = generateSecureToken()
     const initials = makeInitials(parsed.name)
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000)
 
     const user = await UserModel.create({
       name: parsed.name,
@@ -63,12 +70,14 @@ export async function POST(request: Request) {
       passwordHash,
       avatarInitials: initials,
       emailVerified: false,
-      otpHash,
-      otpExpiresAt: new Date(Date.now() + 15 * 60 * 1000),
+      otpHash: hashSecretToken(otp),
+      otpExpiresAt: expiresAt,
       otpPurpose: 'verify_email',
+      verifyTokenHash: hashSecretToken(rawVerifyToken),
+      verifyTokenExpiresAt: expiresAt,
     })
 
-    const baseSlug = slugify(parsed.company)
+    const baseSlug = slugify(companyName)
     let slug = baseSlug
     let counter = 2
     while (await WorkspaceModel.exists({ slug })) {
@@ -76,10 +85,10 @@ export async function POST(request: Request) {
     }
 
     const workspace = await WorkspaceModel.create({
-      name: parsed.company,
+      name: companyName,
       slug,
       ownerId: user._id,
-      legalName: parsed.company,
+      legalName: companyName,
       billingEmail: parsed.email,
     })
 
@@ -111,29 +120,27 @@ export async function POST(request: Request) {
       actorId: user._id,
       actorName: parsed.name,
       actorInitials: initials,
-      action: 'created workspace',
-      target: parsed.company,
+      action: 'created workspace (awaiting email verification)',
+      target: companyName,
       type: 'security',
     })
 
-    const emailDelivery = await sendOtpEmail({
+    const emailDelivery = await sendAuthEmail({
       to: parsed.email,
       name: parsed.name,
       otp,
+      token: rawVerifyToken,
       purpose: 'verify_email',
+      appUrl: resolveAppBaseUrl(request),
     })
 
-    const token = await signSessionToken(
-      { sub: user._id.toString(), workspaceId: workspace._id.toString(), rememberMe: true },
-      true,
-    )
-
-    const response = created({
+    // Do NOT attach an authenticated session cookie while emailVerified is false.
+    return created({
       user: {
         id: user._id.toString(),
         name: user.name,
         email: user.email,
-        emailVerified: user.emailVerified,
+        emailVerified: false,
         initials: user.avatarInitials,
       },
       workspace: {
@@ -143,9 +150,6 @@ export async function POST(request: Request) {
       },
       emailDelivery,
     })
-
-    attachSessionCookie(response, token, true)
-    return response
   } catch (err) {
     return handleApiError(err)
   }

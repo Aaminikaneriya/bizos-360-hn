@@ -1,18 +1,19 @@
 'use client'
 
-import { ArrowRight, CheckCircle2, Info, Loader2, MailCheck } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CheckCircle2, Info, Loader2, MailCheck } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { apiFetch, ApiClientError } from '@/lib/client/api'
-import { refreshSession, useSession } from '@/lib/client/session'
+import { refreshSession } from '@/lib/client/session'
 
 export function VerifyEmailForm() {
   const router = useRouter()
-  const session = useSession()
   const [email, setEmail] = useState('')
   const [devOtp, setDevOtp] = useState<string | null>(null)
+  const [deliveryWarning, setDeliveryWarning] = useState<string | null>(null)
   const [code, setCode] = useState('')
+  const [verifyingToken, setVerifyingToken] = useState(false)
   const [loading, setLoading] = useState(false)
   const [resending, setResending] = useState(false)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
@@ -20,18 +21,50 @@ export function VerifyEmailForm() {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    const pEmail = params.get('email')
-    const pOtp = params.get('devOtp')
-    if (pEmail) setEmail(pEmail)
-    if (pOtp) setDevOtp(pOtp)
-  }, [])
+    queueMicrotask(() => {
+      const params = new URLSearchParams(window.location.search)
+      const pEmail = params.get('email') || ''
+      const pOtp = params.get('devOtp')
+      const pToken = params.get('token')
+      const pWarning = params.get('deliveryWarning')
 
-  const targetEmail = email || session.user?.email || ''
+      if (pEmail) setEmail(pEmail)
+      if (pOtp) setDevOtp(pOtp)
+      if (pWarning) setDeliveryWarning(pWarning)
+
+      if (pToken) {
+        setVerifyingToken(true)
+        setError('')
+        apiFetch<{ verified: boolean }>('/api/auth/verify-otp', {
+          method: 'POST',
+          body: JSON.stringify({
+            token: pToken,
+            ...(pEmail ? { email: pEmail } : {}),
+          }),
+        })
+          .then(async () => {
+            await refreshSession(true)
+            setVerified(true)
+            setStatusMsg('Email verified successfully via verification link.')
+            window.setTimeout(() => router.push('/overview'), 1200)
+          })
+          .catch((err) => {
+            setError(err instanceof ApiClientError ? err.message : 'Verification link is invalid or expired.')
+          })
+          .finally(() => {
+            setVerifyingToken(false)
+          })
+      }
+    })
+  }, [router])
 
   async function handleVerify(e: React.FormEvent) {
     e.preventDefault()
     if (loading || verified) return
+    if (!email.trim()) {
+      setError('Enter your registered work email address.')
+      return
+    }
     const cleaned = code.replace(/\D/g, '')
     if (cleaned.length !== 6) {
       setError('Enter the 6-digit verification code.')
@@ -43,7 +76,7 @@ export function VerifyEmailForm() {
       await apiFetch('/api/auth/verify-otp', {
         method: 'POST',
         body: JSON.stringify({
-          ...(targetEmail ? { email: targetEmail } : {}),
+          email: email.trim().toLowerCase(),
           otp: cleaned,
         }),
       })
@@ -59,31 +92,38 @@ export function VerifyEmailForm() {
 
   async function handleResend() {
     if (resending) return
+    if (!email.trim()) {
+      setError('Enter your registered email address before resending.')
+      return
+    }
     setResending(true)
     setError('')
     setStatusMsg(null)
+    setDeliveryWarning(null)
     try {
       const res = await apiFetch<{
         alreadyVerified?: boolean
-        emailDelivery?: { sent: boolean; devMode: boolean; devOtp?: string; message: string }
+        emailDelivery?: { sent: boolean; configured: boolean; devMode: boolean; devOtp?: string; message: string }
       }>('/api/auth/resend-otp', {
         method: 'POST',
-        body: JSON.stringify(targetEmail ? { email: targetEmail } : {}),
+        body: JSON.stringify({ email: email.trim().toLowerCase() }),
       })
       if (res.alreadyVerified) {
-        await refreshSession(true)
-        router.push('/overview')
+        setStatusMsg('This email address is already verified. You can sign in directly.')
         return
       }
       if (res.emailDelivery?.devMode && res.emailDelivery.devOtp) {
         setDevOtp(res.emailDelivery.devOtp)
-        setStatusMsg('Development mode active (RESEND_API_KEY not configured) — new OTP generated below.')
+        setDeliveryWarning(res.emailDelivery.message)
+      } else if (!res.emailDelivery?.sent) {
+        setDevOtp(null)
+        setDeliveryWarning(res.emailDelivery?.message || 'Verification email could not be sent.')
       } else {
         setDevOtp(null)
-        setStatusMsg(res.emailDelivery?.message || 'Verification code sent.')
+        setStatusMsg(res.emailDelivery.message)
       }
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Unable to resend code.')
+      setError(err instanceof ApiClientError ? err.message : 'Unable to resend verification email.')
     } finally {
       setResending(false)
     }
@@ -100,18 +140,33 @@ export function VerifyEmailForm() {
         </p>
         <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">Verify your work email</h1>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Enter the 6-digit OTP issued for{' '}
-          <span className="font-semibold text-foreground">{targetEmail || 'your account'}</span>.
+          Click the verification link sent to your inbox, or enter your 6-digit verification code below.
         </p>
       </div>
 
+      {verifyingToken ? (
+        <div role="status" className="mt-5 flex items-center gap-2 rounded-xl border border-border bg-muted/50 px-3.5 py-3 text-xs font-medium text-foreground">
+          <Loader2 className="size-4 animate-spin text-primary" aria-hidden="true" />
+          Validating verification link…
+        </div>
+      ) : null}
+
+      {deliveryWarning ? (
+        <div className="mt-4 flex items-start gap-2 rounded-xl border border-gold/40 bg-gold-soft/60 px-3.5 py-3 text-xs text-gold-foreground">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span>{deliveryWarning}</span>
+        </div>
+      ) : null}
+
       {devOtp ? (
-        <div className="mt-5 flex items-start justify-between gap-3 rounded-xl border border-gold/40 bg-gold-soft/60 px-3.5 py-3 text-xs">
+        <div className="mt-4 flex items-start justify-between gap-3 rounded-xl border border-gold/40 bg-gold-soft/60 px-3.5 py-3 text-xs">
           <div className="flex items-start gap-2 text-gold-foreground">
             <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <div>
-              <p className="font-semibold">Development OTP Mode (Resend not configured)</p>
-              <p className="mt-0.5">No external email was sent. Use test OTP: <span className="font-mono font-bold text-foreground">{devOtp}</span></p>
+              <p className="font-semibold">Development OTP Available</p>
+              <p className="mt-0.5">
+                Use code: <span className="font-mono font-bold text-foreground">{devOtp}</span>
+              </p>
             </div>
           </div>
           <button
@@ -125,7 +180,7 @@ export function VerifyEmailForm() {
       ) : null}
 
       {statusMsg ? (
-        <p role="status" className="mt-4 rounded-xl border border-primary/20 bg-secondary px-3.5 py-2 text-xs font-medium text-primary">
+        <p role="status" className="mt-4 rounded-xl border border-primary/20 bg-secondary px-3.5 py-2.5 text-xs font-medium text-primary">
           {statusMsg}
         </p>
       ) : null}
@@ -141,6 +196,20 @@ export function VerifyEmailForm() {
       ) : null}
 
       <form onSubmit={handleVerify} noValidate className="mt-6 flex flex-col gap-4">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="verify-email" className="text-xs font-semibold text-foreground">
+            Work email
+          </label>
+          <input
+            id="verify-email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="name@company.com"
+            className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm text-foreground transition-all placeholder:text-muted-foreground focus:border-primary/40 focus:bg-card focus:ring-4 focus:ring-secondary focus:outline-none"
+          />
+        </div>
+
         <div className="flex flex-col gap-1.5">
           <label htmlFor="verify-code" className="text-xs font-semibold text-foreground">
             6-digit verification code
@@ -181,11 +250,11 @@ export function VerifyEmailForm() {
 
         <button
           type="button"
-          disabled={resending}
+          disabled={resending || verified}
           onClick={handleResend}
           className="inline-flex h-10 w-full items-center justify-center rounded-xl border border-border bg-card px-4 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-60"
         >
-          {resending ? 'Sending new code…' : 'Resend verification code'}
+          {resending ? 'Sending verification email…' : 'Resend verification email'}
         </button>
       </form>
 

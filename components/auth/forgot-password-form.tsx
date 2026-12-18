@@ -1,6 +1,6 @@
 'use client'
 
-import { ArrowLeft, ArrowRight, Info, Loader2, MailCheck } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, Info, Loader2, MailCheck } from 'lucide-react'
 import Link from 'next/link'
 import { useState } from 'react'
 import { apiFetch, ApiClientError } from '@/lib/client/api'
@@ -15,7 +15,14 @@ export function ForgotPasswordForm() {
   const [email, setEmail] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [deliveryInfo, setDeliveryInfo] = useState<{ devMode: boolean; devOtp?: string; message: string } | null>(null)
+  const [deliveryInfo, setDeliveryInfo] = useState<{
+    sent: boolean
+    configured: boolean
+    devMode: boolean
+    devOtp?: string
+    devToken?: string
+    message: string
+  } | null>(null)
 
   async function handleRequest(e: React.FormEvent) {
     e.preventDefault()
@@ -27,7 +34,14 @@ export function ForgotPasswordForm() {
     setLoading(true)
     try {
       const res = await apiFetch<{
-        emailDelivery: { sent: boolean; devMode: boolean; devOtp?: string; message: string }
+        emailDelivery: {
+          sent: boolean
+          configured: boolean
+          devMode: boolean
+          devOtp?: string
+          devToken?: string
+          message: string
+        }
       }>('/api/auth/forgot-password', {
         method: 'POST',
         body: JSON.stringify({ email: email.trim().toLowerCase() }),
@@ -45,6 +59,9 @@ export function ForgotPasswordForm() {
   if (deliveryInfo?.devMode && deliveryInfo.devOtp) {
     resetParams.set('devOtp', deliveryInfo.devOtp)
   }
+  if (deliveryInfo?.devMode && deliveryInfo.devToken) {
+    resetParams.set('token', deliveryInfo.devToken)
+  }
 
   return (
     <div className="reveal rounded-3xl border border-border bg-card p-6 shadow-(--shadow-card) sm:p-8">
@@ -54,7 +71,7 @@ export function ForgotPasswordForm() {
             <p className="font-mono text-[11px] font-medium tracking-[0.14em] text-gold-foreground uppercase">Account Recovery</p>
             <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">Reset your password</h1>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Enter your work email and we&apos;ll send a 6-digit password reset code.
+              Enter your work email and we&apos;ll send a secure reset link and recovery code.
             </p>
           </div>
 
@@ -87,11 +104,11 @@ export function ForgotPasswordForm() {
               {loading ? (
                 <>
                   <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  Issuing reset code…
+                  Sending reset email…
                 </>
               ) : (
                 <>
-                  Send reset code
+                  Send reset link
                   <ArrowRight className="size-4" aria-hidden="true" />
                 </>
               )}
@@ -104,15 +121,26 @@ export function ForgotPasswordForm() {
             <MailCheck className="size-6" strokeWidth={1.75} aria-hidden="true" />
           </span>
           <div className="flex flex-col gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground">Check your email</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+              {deliveryInfo?.sent ? 'Check your email' : 'Password recovery status'}
+            </h1>
             <p className="text-sm leading-relaxed text-muted-foreground">{deliveryInfo?.message}</p>
           </div>
+
+          {deliveryInfo && !deliveryInfo.sent && !deliveryInfo.devMode ? (
+            <div role="alert" className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-3 text-xs text-destructive">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span>
+                No external email was sent. {deliveryInfo.message}
+              </span>
+            </div>
+          ) : null}
 
           {deliveryInfo?.devMode && deliveryInfo.devOtp ? (
             <div className="flex items-start gap-2 rounded-xl border border-gold/40 bg-gold-soft/60 px-3.5 py-3 text-xs text-gold-foreground">
               <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <div>
-                <p className="font-semibold">Development OTP Mode (RESEND_API_KEY not configured)</p>
+                <p className="font-semibold">Development Mode (RESEND_API_KEY not configured)</p>
                 <p className="mt-0.5">
                   No real email was sent. Reset OTP: <span className="font-mono font-bold text-foreground">{deliveryInfo.devOtp}</span>
                 </p>
@@ -120,13 +148,23 @@ export function ForgotPasswordForm() {
             </div>
           ) : null}
 
-          <Link
-            href={`/reset-password?${resetParams.toString()}`}
-            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-(--shadow-lift) transition-all hover:bg-primary/90"
-          >
-            Enter code &amp; set new password
-            <ArrowRight className="size-4" aria-hidden="true" />
-          </Link>
+          {deliveryInfo && (deliveryInfo.sent || deliveryInfo.devMode) ? (
+            <Link
+              href={`/reset-password?${resetParams.toString()}`}
+              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-(--shadow-lift) transition-all hover:bg-primary/90"
+            >
+              Continue to reset password
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setStep('request')}
+              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-card px-5 text-sm font-semibold text-foreground hover:bg-muted"
+            >
+              Try again
+            </button>
+          )}
         </div>
       )}
 

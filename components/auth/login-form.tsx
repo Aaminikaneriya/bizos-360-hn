@@ -21,16 +21,23 @@ export function LoginForm() {
   const [rememberMe, setRememberMe] = useState(true)
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [errors, setErrors] = useState<{ email?: string; password?: string; form?: string }>({})
+  const [errors, setErrors] = useState<{
+    email?: string
+    password?: string
+    form?: string
+    verifyEmail?: string
+  }>({})
   const [success, setSuccess] = useState(false)
   const [signedOutNotice, setSignedOutNotice] = useState(false)
   const [redirectTo, setRedirectTo] = useState('/overview')
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    if (params.get('signedOut') === '1') setSignedOutNotice(true)
-    const redir = params.get('redirect')
-    if (redir && redir.startsWith('/')) setRedirectTo(redir)
+    queueMicrotask(() => {
+      const params = new URLSearchParams(window.location.search)
+      if (params.get('signedOut') === '1') setSignedOutNotice(true)
+      const redir = params.get('redirect')
+      if (redir && redir.startsWith('/')) setRedirectTo(redir)
+    })
   }, [])
 
   function fillDemo() {
@@ -57,7 +64,7 @@ export function LoginForm() {
     setLoading(true)
 
     try {
-      const data = await apiFetch<{ requiresVerification?: boolean; user: { email: string } }>('/api/auth/login', {
+      await apiFetch<{ user: { email: string } }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({
           email: email.trim().toLowerCase(),
@@ -67,14 +74,17 @@ export function LoginForm() {
       })
       await refreshSession(true)
       setSuccess(true)
-      if (data.requiresVerification) {
-        router.push(`/verify-email?email=${encodeURIComponent(data.user.email)}`)
-      } else {
-        router.push(redirectTo)
-      }
+      router.push(redirectTo)
     } catch (err) {
-      const msg = err instanceof ApiClientError ? err.message : 'Unable to sign in right now.'
-      setErrors({ form: msg })
+      if (err instanceof ApiClientError) {
+        const details = err.details as { requiresVerification?: boolean; email?: string } | undefined
+        setErrors({
+          form: err.message,
+          verifyEmail: details?.requiresVerification ? details.email || email.trim().toLowerCase() : undefined,
+        })
+      } else {
+        setErrors({ form: 'Unable to sign in right now.' })
+      }
     } finally {
       setLoading(false)
     }
@@ -114,10 +124,20 @@ export function LoginForm() {
       {errors.form ? (
         <div
           role="alert"
-          className="mt-4 flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive"
+          className="mt-4 flex flex-col gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive"
         >
-          <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-          {errors.form}
+          <div className="flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+            <span>{errors.form}</span>
+          </div>
+          {errors.verifyEmail ? (
+            <Link
+              href={`/verify-email?email=${encodeURIComponent(errors.verifyEmail)}`}
+              className="w-fit font-semibold text-primary underline"
+            >
+              Verify email or resend verification link →
+            </Link>
+          ) : null}
         </div>
       ) : null}
 

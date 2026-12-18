@@ -35,6 +35,10 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl)
   }
 
+  if (payload.emailVerified === false) {
+    return NextResponse.redirect(new URL('/verify-email', request.url))
+  }
+
   return NextResponse.next()
 }
 

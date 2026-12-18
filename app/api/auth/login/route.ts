@@ -38,6 +38,13 @@ export async function POST(request: Request) {
       throw new ApiError('Invalid email or password.', 401)
     }
 
+    if (!user.emailVerified) {
+      throw new ApiError('Please verify your email address before signing in.', 403, {
+        requiresVerification: true,
+        email: user.email,
+      })
+    }
+
     let membership = user.activeWorkspaceId
       ? await MembershipModel.findOne({ workspaceId: user.activeWorkspaceId, userId: user._id })
       : null
@@ -75,6 +82,7 @@ export async function POST(request: Request) {
         sub: user._id.toString(),
         workspaceId: workspace._id.toString(),
         rememberMe: parsed.rememberMe,
+        emailVerified: true,
       },
       parsed.rememberMe,
     )
@@ -105,7 +113,6 @@ export async function POST(request: Request) {
             seatLimit: subscription.seatLimit,
           }
         : null,
-      requiresVerification: !user.emailVerified,
     })
 
     attachSessionCookie(response, token, parsed.rememberMe)

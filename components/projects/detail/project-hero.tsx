@@ -1,12 +1,18 @@
-import { ArrowLeft, CalendarRange, Flag } from 'lucide-react'
+import { ArrowLeft, CalendarRange, Flag, PencilLine, Trash2 } from 'lucide-react'
 import Link from 'next/link'
 import { PriorityBadge } from '@/components/tasks/task-primitives'
-import { cn } from '@/lib/utils'
+import {
+  formatProjectDate,
+  isProjectOverdue,
+  projectDaysLeft,
+  timeElapsedPercent,
+  type ApiProject,
+} from '@/lib/project-types'
 import { daysBetween } from '@/lib/tasks-data'
-import { daysLeft, formatDate, getClient, isProjectOverdue, timeElapsedPercent, type Project } from '@/lib/projects-data'
+import { cn } from '@/lib/utils'
 import { ProjectStatusBadge } from '../project-primitives'
 
-function ScheduleHealth({ project, todayIso }: { project: Project; todayIso: string }) {
+function ScheduleHealth({ project, todayIso }: { project: ApiProject; todayIso: string }) {
   const elapsed = timeElapsedPercent(project, todayIso)
   const gap = project.progress - elapsed
   const verdict =
@@ -64,21 +70,59 @@ function ScheduleHealth({ project, todayIso }: { project: Project; todayIso: str
   )
 }
 
-export function ProjectHero({ project, todayIso }: { project: Project; todayIso: string }) {
-  const client = getClient(project.clientId)
-  const left = daysLeft(project, todayIso)
+export function ProjectHero({
+  project,
+  todayIso,
+  canEdit,
+  canDelete,
+  onEdit,
+  onDelete,
+}: {
+  project: ApiProject
+  todayIso: string
+  canEdit: boolean
+  canDelete: boolean
+  onEdit: () => void
+  onDelete: () => void
+}) {
+  const left = projectDaysLeft(project, todayIso)
   const overdue = isProjectOverdue(project, todayIso)
-  const duration = daysBetween(project.startDate, project.deadline)
+  const duration = Math.max(1, daysBetween(project.startDate, project.deadline))
 
   return (
     <div className="flex flex-col gap-4">
-      <Link
-        href="/projects"
-        className="reveal inline-flex items-center gap-1.5 self-start rounded-md px-1.5 py-1 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-      >
-        <ArrowLeft className="size-4" aria-hidden="true" />
-        All projects
-      </Link>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link
+          href="/projects"
+          className="reveal inline-flex items-center gap-1.5 self-start rounded-md px-1.5 py-1 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <ArrowLeft className="size-4" aria-hidden="true" />
+          All projects
+        </Link>
+
+        <div className="flex items-center gap-2">
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground shadow-(--shadow-card) transition-colors hover:border-primary/30 hover:bg-secondary/50"
+            >
+              <PencilLine className="size-3.5 text-primary" aria-hidden="true" />
+              Edit project
+            </button>
+          ) : null}
+          {canDelete ? (
+            <button
+              type="button"
+              onClick={onDelete}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-destructive/30 bg-card px-3 text-xs font-semibold text-destructive transition-colors hover:bg-destructive/10"
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              Delete
+            </button>
+          ) : null}
+        </div>
+      </div>
 
       <section
         aria-labelledby="project-title"
@@ -95,7 +139,7 @@ export function ProjectHero({ project, todayIso }: { project: Project; todayIso:
             <h2 id="project-title" className="text-2xl font-semibold tracking-tight text-balance text-foreground md:text-[28px]">
               {project.name}
             </h2>
-            <p className="text-sm font-medium text-primary">{client.name}</p>
+            <p className="text-sm font-medium text-primary">{project.clientName}</p>
           </div>
           <p className="max-w-2xl text-sm leading-relaxed text-pretty text-muted-foreground">{project.description}</p>
           <dl className="mt-auto flex flex-wrap gap-x-8 gap-y-3 border-t border-border pt-4">
@@ -104,7 +148,7 @@ export function ProjectHero({ project, todayIso }: { project: Project; todayIso:
               <div className="flex flex-col">
                 <dt className="text-[11px] text-muted-foreground">Timeline</dt>
                 <dd className="text-[13px] font-semibold text-foreground tabular-nums">
-                  {formatDate(project.startDate)} – {formatDate(project.deadline)}
+                  {formatProjectDate(project.startDate)} – {formatProjectDate(project.deadline)}
                 </dd>
               </div>
             </div>

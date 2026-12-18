@@ -1,10 +1,10 @@
 import { CircleCheckBig, CirclePause, FolderKanban, Rocket, type LucideIcon } from 'lucide-react'
+import type { ApiProject } from '@/lib/project-types'
 import { cn } from '@/lib/utils'
-import type { Project } from '@/lib/projects-data'
 
 type Stat = { id: string; label: string; value: number; hint: string; icon: LucideIcon; tone: 'primary' | 'gold' }
 
-export function ProjectStats({ projects }: { projects: Project[] }) {
+export function ProjectStats({ projects }: { projects: ApiProject[] }) {
   const total = projects.length
   const active = projects.filter((p) => p.status === 'active')
   const completed = projects.filter((p) => p.status === 'completed').length
