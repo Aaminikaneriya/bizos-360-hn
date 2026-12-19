@@ -18,10 +18,12 @@ export function ScrollReveal({
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setVisible(true)
-      return
+
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || typeof IntersectionObserver === 'undefined') {
+      const id = window.requestAnimationFrame(() => setVisible(true))
+      return () => window.cancelAnimationFrame(id)
     }
+
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry?.isIntersecting) {
@@ -29,7 +31,7 @@ export function ScrollReveal({
           observer.disconnect()
         }
       },
-      { threshold: 0.12, rootMargin: '0px 0px -32px 0px' },
+      { threshold: 0.08, rootMargin: '0px 0px -24px 0px' },
     )
     observer.observe(el)
     return () => observer.disconnect()
@@ -40,8 +42,8 @@ export function ScrollReveal({
       ref={ref}
       style={{ transitionDelay: `${delay}ms` }}
       className={cn(
-        'transition-all duration-500 ease-out will-change-transform',
-        visible ? 'translate-y-0 opacity-100' : 'translate-y-4 opacity-0',
+        'transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+        visible ? 'translate-y-0 opacity-100' : 'translate-y-3 opacity-0',
         className,
       )}
     >
@@ -54,7 +56,7 @@ export function AnimatedCounter({
   value,
   prefix = '',
   suffix = '',
-  duration = 950,
+  duration = 900,
 }: {
   value: number
   prefix?: string
@@ -63,21 +65,21 @@ export function AnimatedCounter({
 }) {
   const ref = useRef<HTMLSpanElement>(null)
   const [display, setDisplay] = useState(value)
-  const [started, setStarted] = useState(false)
+  const startedRef = useRef(false)
 
   useEffect(() => {
     const el = ref.current
-    if (!el || started) return
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setDisplay(value)
-      setStarted(true)
+    if (!el || startedRef.current) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || typeof IntersectionObserver === 'undefined') {
+      startedRef.current = true
       return
     }
 
+    let rafId = 0
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (!entry?.isIntersecting) return
-        setStarted(true)
+        if (!entry?.isIntersecting || startedRef.current) return
+        startedRef.current = true
         observer.disconnect()
 
         const start = performance.now()
@@ -85,15 +87,20 @@ export function AnimatedCounter({
           const progress = Math.min(1, (now - start) / duration)
           const eased = 1 - Math.pow(1 - progress, 3)
           setDisplay(Math.round(value * eased))
-          if (progress < 1) window.requestAnimationFrame(tick)
+          if (progress < 1) {
+            rafId = window.requestAnimationFrame(tick)
+          }
         }
-        window.requestAnimationFrame(tick)
+        rafId = window.requestAnimationFrame(tick)
       },
-      { threshold: 0.25 },
+      { threshold: 0.2 },
     )
     observer.observe(el)
-    return () => observer.disconnect()
-  }, [value, duration, started])
+    return () => {
+      observer.disconnect()
+      if (rafId) window.cancelAnimationFrame(rafId)
+    }
+  }, [value, duration])
 
   return (
     <span ref={ref} className="tabular-nums">
