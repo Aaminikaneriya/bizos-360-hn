@@ -1,6 +1,6 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
 import { NextResponse } from 'next/server'
+import { UploadModel } from '@/lib/models/upload'
 import { ApiError, handleApiError } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 
@@ -20,15 +20,15 @@ export async function GET(_request: Request, context: { params: Promise<{ filena
       throw new ApiError('Invalid filename.', 400)
     }
 
-    const filePath = path.join(process.cwd(), '.uploads', ctx.workspace._id.toString(), filename)
-    const data = await fs.readFile(filePath).catch(() => null)
-    if (!data) throw new ApiError('File not found.', 404)
+    const upload = await UploadModel.findOne({ workspaceId: ctx.workspace._id, filename }).lean()
+    if (!upload || !upload.data) throw new ApiError('File not found.', 404)
 
     const ext = path.extname(filename)
-    return new NextResponse(data, {
+    const body = Buffer.isBuffer(upload.data) ? upload.data : Buffer.from(upload.data.buffer ?? upload.data)
+    return new NextResponse(body, {
       status: 200,
       headers: {
-        'Content-Type': CONTENT_TYPES[ext] || 'application/octet-stream',
+        'Content-Type': upload.mimeType || CONTENT_TYPES[ext] || 'application/octet-stream',
         'Cache-Control': 'private, max-age=3600',
       },
     })

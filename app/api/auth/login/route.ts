@@ -45,6 +45,11 @@ export async function POST(request: Request) {
       })
     }
 
+    await MembershipModel.updateMany(
+      { email: user.email, $or: [{ userId: null }, { userId: { $exists: false } }] },
+      { $set: { userId: user._id, status: 'Active' }, $unset: { inviteToken: '' } },
+    )
+
     let membership = user.activeWorkspaceId
       ? await MembershipModel.findOne({ workspaceId: user.activeWorkspaceId, userId: user._id })
       : null

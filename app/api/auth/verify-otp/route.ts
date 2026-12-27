@@ -83,6 +83,11 @@ export async function POST(request: Request) {
     user.verifyTokenExpiresAt = undefined
     await user.save()
 
+    await MembershipModel.updateMany(
+      { email: user.email, $or: [{ userId: null }, { userId: { $exists: false } }] },
+      { $set: { userId: user._id, status: 'Active' }, $unset: { inviteToken: '' } },
+    )
+
     let workspaceId = user.activeWorkspaceId?.toString()
     if (!workspaceId) {
       const membership = await MembershipModel.findOne({ userId: user._id }).sort({ createdAt: 1 })

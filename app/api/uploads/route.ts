@@ -1,6 +1,5 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs/promises'
-import path from 'node:path'
+import { UploadModel } from '@/lib/models/upload'
 import { ApiError, created, handleApiError } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 
@@ -31,13 +30,17 @@ export async function POST(request: Request) {
       throw new ApiError('File exceeds maximum size of 2 MB.', 400)
     }
 
-    const wsDir = path.join(process.cwd(), '.uploads', ctx.workspace._id.toString())
-    await fs.mkdir(wsDir, { recursive: true })
-
     const filename = `${crypto.randomUUID()}.${ext}`
-    const targetPath = path.join(wsDir, filename)
     const buffer = Buffer.from(await file.arrayBuffer())
-    await fs.writeFile(targetPath, buffer)
+
+    await UploadModel.create({
+      workspaceId: ctx.workspace._id,
+      uploadedByUserId: ctx.user._id,
+      filename,
+      mimeType: file.type,
+      size: file.size,
+      data: buffer,
+    })
 
     return created({
       filename,

@@ -59,6 +59,13 @@ const patchSettingsSchema = z.object({
 export async function GET() {
   try {
     const ctx = await requireAuth()
+    const members = await MembershipModel.find({ workspaceId: ctx.workspace._id }).select('role').lean()
+    const roleCounts = {
+      Owner: members.filter((m) => m.role === 'Owner').length,
+      Admin: members.filter((m) => m.role === 'Admin').length,
+      Manager: members.filter((m) => m.role === 'Manager').length,
+      Employee: members.filter((m) => m.role === 'Employee').length,
+    }
     return ok({
       user: {
         name: ctx.user.name,
@@ -74,6 +81,7 @@ export async function GET() {
         jobTitle: ctx.membership.jobTitle,
       },
       workspace: {
+        id: ctx.workspace._id.toString(),
         name: ctx.workspace.name,
         legalName: ctx.workspace.legalName,
         taxId: ctx.workspace.taxId,
@@ -93,6 +101,8 @@ export async function GET() {
             seatLimit: ctx.subscription.seatLimit,
           }
         : null,
+      seatUsage: members.length,
+      roleCounts,
     })
   } catch (err) {
     return handleApiError(err)
@@ -160,6 +170,16 @@ export async function PATCH(request: Request) {
       if (parsed.locale) ws.locale = parsed.locale
       if (parsed.appearance) ws.appearance = parsed.appearance
       await ws.save()
+
+      await logActivity({
+        workspaceId: ctx.workspace._id,
+        actorId: ctx.user._id,
+        actorName: ctx.user.name,
+        actorInitials: ctx.user.avatarInitials,
+        action: `updated workspace ${parsed.section}`,
+        target: ws.name,
+        type: 'security',
+      })
     }
 
     return ok({ saved: true })
