@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  BadgeDollarSign,
   BarChart3,
   CalendarCheck,
   Check,
@@ -52,6 +53,7 @@ export const primaryNav: NavItem[] = [
   { label: 'Tasks', icon: ListChecks, href: '/tasks' },
   { label: 'Team', icon: Users, href: '/team' },
   { label: 'Finance', icon: Wallet, href: '/finance' },
+  { label: 'Payroll', icon: BadgeDollarSign, href: '/payroll' },
   { label: 'Invoices & Payments', icon: ReceiptText, href: '/invoices' },
   { label: 'Attendance & Leave', icon: CalendarCheck, href: '/attendance' },
   { label: 'Reports & Analytics', icon: BarChart3, href: '/reports' },
