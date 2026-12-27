@@ -1,11 +1,13 @@
 import { AttendanceModel } from '@/lib/models/attendance'
 import { ClientModel } from '@/lib/models/client'
+import { FinanceTransactionModel } from '@/lib/models/finance-transaction'
 import { InvoiceModel } from '@/lib/models/invoice'
 import { MembershipModel } from '@/lib/models/membership'
 import { ProjectModel } from '@/lib/models/project'
 import { TaskModel } from '@/lib/models/task'
 import { handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
+import { buildCashflowSeries } from '@/lib/server/finance'
 
 export async function GET(request: Request) {
   try {
@@ -15,8 +17,9 @@ export async function GET(request: Request) {
     const monthsParam = Number(searchParams.get('months') || '12')
     const monthsCount = [3, 6, 12].includes(monthsParam) ? monthsParam : 12
 
-    const [invoices, members, projects, clients, attendance, tasks] = await Promise.all([
+    const [invoices, transactions, members, projects, clients, attendance, tasks] = await Promise.all([
       InvoiceModel.find({ workspaceId }).lean(),
+      FinanceTransactionModel.find({ workspaceId }).lean(),
       MembershipModel.find({ workspaceId }).lean(),
       ProjectModel.find({ workspaceId }).lean(),
       ClientModel.find({ workspaceId }).sort({ annualValue: -1 }).lean(),
@@ -24,28 +27,15 @@ export async function GET(request: Request) {
       TaskModel.find({ workspaceId }).lean(),
     ])
 
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-    const monthly = new Map<string, { revenue: number; expenses: number }>()
-    for (const m of monthNames) monthly.set(m, { revenue: 0, expenses: 0 })
+    const cashflow = buildCashflowSeries({
+      invoices,
+      transactions,
+      targetYear: new Date().getUTCFullYear(),
+    })
 
-    for (const inv of invoices) {
-      if (inv.status === 'draft') continue
-      const d = new Date(`${inv.paidDate || inv.issueDate}T00:00:00Z`)
-      const label = monthNames[Number.isNaN(d.getTime()) ? 11 : d.getUTCMonth()]
-      const row = monthly.get(label)
-      if (row) {
-        row.revenue += inv.total || 0
-        row.expenses += Math.round((inv.total || 0) * 0.58)
-      }
-    }
-
-    const revenueSeries = monthNames
+    const revenueSeries = cashflow.monthlySeries
       .slice(-monthsCount)
-      .map((month) => ({
-        month,
-        revenue: monthly.get(month)?.revenue ?? 0,
-        expenses: monthly.get(month)?.expenses ?? 0,
-      }))
+      .map(({ month, revenue, expenses }) => ({ month, revenue, expenses }))
 
     const deptMap = new Map<string, { billable: number; allocated: number; capacity: number; count: number }>()
     for (const m of members) {

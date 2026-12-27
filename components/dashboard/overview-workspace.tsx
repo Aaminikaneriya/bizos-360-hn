@@ -116,11 +116,18 @@ export function OverviewWorkspace() {
 
   useEffect(() => {
     if (session.loading || !session.authenticated) return
-    setLoading(true)
+    let active = true
     apiFetch<OverviewPayload>('/api/overview')
-      .then((res) => setData(res))
+      .then((res) => {
+        if (active) setData(res)
+      })
       .catch(() => null)
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
   }, [session.loading, session.authenticated, session.workspace?.id])
 
   const now = new Date()
@@ -151,41 +158,56 @@ export function OverviewWorkspace() {
   }
 
   const totalRev = data.invoiceTotals.paid + data.invoiceTotals.pending
+  const last6 = data.revenueSeries.slice(-6)
+  const prevMonthRev = last6.length >= 2 ? last6[last6.length - 2].revenue : 0
+  const currMonthRev = last6.length >= 1 ? last6[last6.length - 1].revenue : 0
+  const revDelta =
+    prevMonthRev > 0 ? Number((((currMonthRev - prevMonthRev) / prevMonthRev) * 100).toFixed(1)) : 0
+  const activeClientPct = data.counts.totalClients
+    ? Math.round((data.counts.activeClients / data.counts.totalClients) * 100)
+    : 0
+  const activeProjectPct = data.counts.totalProjects
+    ? Math.round((data.counts.activeProjects / data.counts.totalProjects) * 100)
+    : 0
+  const dueTodayPct = data.counts.openTasks
+    ? Math.round((data.counts.dueTodayTasks / data.counts.openTasks) * 100)
+    : 0
+
   const kpis: Kpi[] = [
     {
       id: 'clients',
       label: 'Total Clients',
       value: String(data.counts.totalClients),
-      delta: 6.4,
+      delta: activeClientPct,
       deltaLabel: `${data.counts.activeClients} active accounts`,
-      trend: [3, 4, 4, 5, 5, Math.max(1, data.counts.totalClients)],
+      trend: last6.map(() => data.counts.totalClients),
       icon: 'clients',
     },
     {
       id: 'projects',
       label: 'Active Projects',
       value: String(data.counts.activeProjects),
-      delta: 12.5,
+      delta: activeProjectPct,
       deltaLabel: `${data.counts.totalProjects} total in portfolio`,
-      trend: [2, 3, 3, 4, 4, Math.max(1, data.counts.activeProjects)],
+      trend: last6.map(() => data.counts.activeProjects),
       icon: 'projects',
     },
     {
       id: 'tasks',
       label: 'Pending Tasks',
       value: String(data.counts.openTasks),
-      delta: -8.2,
+      delta: dueTodayPct,
       deltaLabel: `${data.counts.dueTodayTasks} due today`,
-      trend: [12, 11, 10, 9, 8, Math.max(1, data.counts.openTasks)],
+      trend: last6.map(() => data.counts.openTasks),
       icon: 'tasks',
     },
     {
       id: 'revenue',
       label: 'Recognized Billing',
       value: formatCurrency(totalRev),
-      delta: 9.1,
+      delta: revDelta,
       deltaLabel: `${formatCurrency(data.invoiceTotals.paid)} collected`,
-      trend: [10, 12, 13, 15, 16, Math.max(1, Math.round(totalRev / 1000))],
+      trend: last6.map((m) => m.revenue),
       icon: 'revenue',
     },
   ]

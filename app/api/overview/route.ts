@@ -1,11 +1,13 @@
 import { ActivityLogModel } from '@/lib/models/activity-log'
 import { ClientModel } from '@/lib/models/client'
+import { FinanceTransactionModel } from '@/lib/models/finance-transaction'
 import { InvoiceModel } from '@/lib/models/invoice'
 import { NotificationModel } from '@/lib/models/notification'
 import { ProjectModel } from '@/lib/models/project'
 import { TaskModel } from '@/lib/models/task'
 import { handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
+import { buildCashflowSeries } from '@/lib/server/finance'
 
 export async function GET() {
   try {
@@ -19,6 +21,7 @@ export async function GET() {
       projects,
       tasks,
       invoices,
+      transactions,
       actions,
       activities,
       unreadNotifications,
@@ -28,6 +31,7 @@ export async function GET() {
       ProjectModel.find({ workspaceId }).sort({ updatedAt: -1 }).lean(),
       TaskModel.find({ workspaceId }).lean(),
       InvoiceModel.find({ workspaceId }).sort({ issueDate: -1 }).lean(),
+      FinanceTransactionModel.find({ workspaceId }).lean(),
       NotificationModel.find({ workspaceId, isActionItem: true }).sort({ createdAt: -1 }).lean(),
       ActivityLogModel.find({ workspaceId }).sort({ createdAt: -1 }).limit(8).lean(),
       NotificationModel.countDocuments({ workspaceId, read: false }),
@@ -42,25 +46,16 @@ export async function GET() {
     const overdueTotal = invoices.filter((i) => i.status === 'overdue').reduce((s, i) => s + (i.total || 0), 0)
 
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-    const monthlyMap = new Map<string, { revenue: number; expenses: number }>()
-    for (const m of monthNames) monthlyMap.set(m, { revenue: 0, expenses: 0 })
+    const cashflow = buildCashflowSeries({
+      invoices,
+      transactions,
+      targetYear: new Date().getUTCFullYear(),
+    })
 
-    for (const inv of invoices) {
-      if (inv.status === 'draft') continue
-      const dateStr = inv.paidDate || inv.issueDate
-      const d = new Date(`${dateStr}T00:00:00Z`)
-      const label = monthNames[Number.isNaN(d.getTime()) ? 11 : d.getUTCMonth()]
-      const entry = monthlyMap.get(label)
-      if (entry) {
-        entry.revenue += inv.total || 0
-        entry.expenses += Math.round((inv.total || 0) * 0.58)
-      }
-    }
-
-    const revenueSeries = monthNames.map((month) => ({
+    const revenueSeries = cashflow.monthlySeries.map(({ month, revenue, expenses }) => ({
       month,
-      revenue: monthlyMap.get(month)?.revenue ?? 0,
-      expenses: monthlyMap.get(month)?.expenses ?? 0,
+      revenue,
+      expenses,
     }))
 
     const deadlines = openTasks
