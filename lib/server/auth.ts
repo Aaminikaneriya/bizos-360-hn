@@ -128,6 +128,7 @@ export async function getOptionalAuthContext(): Promise<AuthContext | null> {
 
   const user = (await UserModel.findById(payload.sub)) as UserDoc | null
   if (!user || !user.emailVerified) return null
+  if (user.status && user.status !== 'active') return null
 
   const workspaceId = user.activeWorkspaceId?.toString() || payload.workspaceId
   const membership = (await MembershipModel.findOne({
@@ -138,7 +139,7 @@ export async function getOptionalAuthContext(): Promise<AuthContext | null> {
   if (!membership) return null
 
   const workspace = (await WorkspaceModel.findById(workspaceId)) as WorkspaceDoc | null
-  if (!workspace) return null
+  if (!workspace || workspace.status === 'suspended') return null
 
   const subscription = (await SubscriptionModel.findOne({ workspaceId: workspace._id })) as SubscriptionDoc | null
 

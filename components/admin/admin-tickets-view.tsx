@@ -1,17 +1,13 @@
 'use client'
 
 import { Eye, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { ToastBanner, useToast } from '@/components/shared/toast-banner'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import {
-  initialSupportTickets,
-  type SupportTicket,
-  type TicketPriority,
-  type TicketStatus,
-} from '@/lib/admin-data'
+import type { SupportTicket, TicketPriority, TicketStatus } from '@/lib/admin-data'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
 import { cn } from '@/lib/utils'
 
 const ticketStatuses: TicketStatus[] = ['Open', 'In Progress', 'Waiting on Customer', 'Resolved', 'Closed']
@@ -33,12 +29,30 @@ const statusBadge: Record<TicketStatus, string> = {
 }
 
 export function AdminTicketsView() {
-  const [tickets, setTickets] = useState<SupportTicket[]>(initialSupportTickets)
+  const [tickets, setTickets] = useState<SupportTicket[]>([])
+  const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | TicketStatus>('all')
   const [priorityFilter, setPriorityFilter] = useState<'all' | TicketPriority>('all')
   const [selected, setSelected] = useState<SupportTicket | null>(null)
   const { message, notify, dismiss } = useToast()
+
+  useEffect(() => {
+    let active = true
+    apiFetch<{ tickets: SupportTicket[] }>('/api/admin/tickets')
+      .then((res) => {
+        if (active) setTickets(res.tickets)
+      })
+      .catch((err) => {
+        if (active) notify(err instanceof ApiClientError ? err.message : 'Unable to load support tickets.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [notify])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -52,14 +66,25 @@ export function AdminTicketsView() {
     })
   }, [tickets, query, statusFilter, priorityFilter])
 
-  function updateStatus(id: string, nextStatus: TicketStatus) {
-    setTickets((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, status: nextStatus, updatedAt: 'Just now' } : t)),
-    )
-    if (selected?.id === id) {
-      setSelected((prev) => (prev ? { ...prev, status: nextStatus, updatedAt: 'Just now' } : null))
+  async function updateStatus(id: string, nextStatus: TicketStatus) {
+    try {
+      const res = await apiFetch<{ ticket: { id: string; status: TicketStatus; updatedAt: string } }>(
+        `/api/admin/tickets/${id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ status: nextStatus }),
+        },
+      )
+      setTickets((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, status: res.ticket.status, updatedAt: res.ticket.updatedAt } : t)),
+      )
+      if (selected?.id === id) {
+        setSelected((prev) => (prev ? { ...prev, status: res.ticket.status, updatedAt: res.ticket.updatedAt } : null))
+      }
+      notify(`Ticket status updated to ${nextStatus}`)
+    } catch (err) {
+      notify(err instanceof ApiClientError ? err.message : 'Unable to update ticket.')
     }
-    notify(`Ticket status updated to ${nextStatus} (UI preview)`)
   }
 
   return (
@@ -116,8 +141,12 @@ export function AdminTicketsView() {
       </section>
 
       <section className="reveal overflow-hidden rounded-2xl border border-border bg-card shadow-(--shadow-card)">
-        {filtered.length === 0 ? (
-          <div className="px-6 py-16 text-center text-sm text-muted-foreground">No support tickets match your filters.</div>
+        {loading ? (
+          <div className="px-6 py-16 text-center text-sm text-muted-foreground">Loading support tickets…</div>
+        ) : filtered.length === 0 ? (
+          <div className="px-6 py-16 text-center text-sm text-muted-foreground">
+            {tickets.length === 0 ? 'No support tickets submitted yet.' : 'No support tickets match your filters.'}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">

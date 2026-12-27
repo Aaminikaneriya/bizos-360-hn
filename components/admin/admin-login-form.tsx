@@ -1,11 +1,11 @@
 'use client'
 
-import { ArrowRight, Eye, EyeOff, Lock, ShieldAlert } from 'lucide-react'
+import { ArrowRight, Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
-import { ADMIN_PREVIEW_KEY } from '@/components/admin/admin-shell'
 import { LogoMark } from '@/components/dashboard/logo'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
 
 export function AdminLoginForm() {
   const router = useRouter()
@@ -16,27 +16,46 @@ export function AdminLoginForm() {
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.sessionStorage.getItem(ADMIN_PREVIEW_KEY) === '1') {
-      router.replace('/admin/dashboard')
+    let active = true
+    apiFetch<{ authenticated: boolean }>('/api/admin/auth/me')
+      .then((res) => {
+        if (active && res.authenticated) {
+          router.replace('/admin/dashboard')
+        }
+      })
+      .catch(() => null)
+    return () => {
+      active = false
     }
   }, [router])
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!adminEmail.trim() || !adminEmail.includes('@')) {
       setError('Enter a valid administrator email.')
       return
     }
-    if (password.trim().length < 4) {
-      setError('Enter an access password to launch the UI preview.')
+    if (!password) {
+      setError('Enter your administrator access password.')
       return
     }
     setError('')
     setSubmitting(true)
-    if (typeof window !== 'undefined') {
-      window.sessionStorage.setItem(ADMIN_PREVIEW_KEY, '1')
+    try {
+      await apiFetch('/api/admin/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: adminEmail.trim().toLowerCase(),
+          password,
+        }),
+      })
+      router.push('/admin/dashboard')
+      router.refresh()
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to sign in.')
+    } finally {
+      setSubmitting(false)
     }
-    router.push('/admin/dashboard')
   }
 
   return (
@@ -69,11 +88,10 @@ export function AdminLoginForm() {
             </p>
           </div>
 
-          <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-gold/40 bg-gold-soft px-3.5 py-3 text-xs leading-relaxed text-gold-foreground">
-            <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-primary/25 bg-secondary/70 px-3.5 py-3 text-xs leading-relaxed text-primary">
+            <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <p>
-              <strong className="font-semibold">Frontend UI Preview:</strong> This login launches a client-side UI
-              preview with sample data. Real server-side authentication will be added in the backend phase.
+              Protected by server-side credential verification and HttpOnly session cookies. Normal workspace accounts cannot access this portal.
             </p>
           </div>
 
@@ -123,7 +141,7 @@ export function AdminLoginForm() {
                     setPassword(e.target.value)
                     if (error) setError('')
                   }}
-                  placeholder="Enter preview password…"
+                  placeholder="Enter administrator password…"
                   className="h-10.5 w-full rounded-lg border border-border bg-background pr-10 pl-10 text-sm text-foreground transition-all placeholder:text-muted-foreground focus:border-primary/40 focus:bg-card focus:ring-4 focus:ring-secondary focus:outline-none"
                 />
                 <button
@@ -142,7 +160,7 @@ export function AdminLoginForm() {
               disabled={submitting}
               className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-(--shadow-card) transition-all hover:-translate-y-px hover:bg-primary/90 disabled:opacity-60"
             >
-              <span>{submitting ? 'Entering Console…' : 'Open Super Admin Panel'}</span>
+              <span>{submitting ? 'Signing In…' : 'Open Super Admin Panel'}</span>
               <ArrowRight className="size-4" aria-hidden="true" />
             </button>
           </form>

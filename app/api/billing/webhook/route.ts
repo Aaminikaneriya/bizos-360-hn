@@ -1,6 +1,8 @@
 import Stripe from 'stripe'
 import { connectToDatabase } from '@/lib/db/mongoose'
+import { PlatformPaymentModel } from '@/lib/models/platform-payment'
 import { SubscriptionModel } from '@/lib/models/subscription'
+import { WorkspaceModel } from '@/lib/models/workspace'
 import { logActivity } from '@/lib/server/activity'
 import { fail, ok } from '@/lib/server/api-response'
 
@@ -65,6 +67,22 @@ export async function POST(request: Request) {
         },
         { upsert: true },
       )
+
+      const ws = await WorkspaceModel.findById(workspaceId).select('name').lean()
+      await PlatformPaymentModel.create({
+        workspaceId,
+        workspaceName: ws?.name || 'Workspace',
+        reference: session.payment_intent ? String(session.payment_intent) : session.id,
+        customerEmail: session.customer_details?.email || session.customer_email || 'billing@workspace.local',
+        planName: planId.charAt(0).toUpperCase() + planId.slice(1),
+        amount: Math.round((session.amount_total || 0) / 100),
+        currency: (String(session.currency || 'usd').toUpperCase() as 'USD' | 'EUR' | 'GBP'),
+        status: 'succeeded',
+        method: 'Stripe Checkout',
+        paidAt: new Date().toISOString().slice(0, 10),
+        invoiceNumber: typeof session.invoice === 'string' ? session.invoice : '',
+        stripeEventId: event.id,
+      })
 
       await logActivity({
         workspaceId,

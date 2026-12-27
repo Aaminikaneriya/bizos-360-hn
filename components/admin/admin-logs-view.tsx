@@ -1,9 +1,10 @@
 'use client'
 
 import { Activity, Search, ShieldCheck } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AdminShell } from '@/components/admin/admin-shell'
-import { initialAdminLogs, type ActivityCategory } from '@/lib/admin-data'
+import type { ActivityCategory, AdminActivityLog } from '@/lib/admin-data'
+import { apiFetch } from '@/lib/client/api'
 import { cn } from '@/lib/utils'
 
 const categories: ('all' | ActivityCategory)[] = ['all', 'Auth', 'User', 'Workspace', 'Plan', 'Subscription', 'Settings']
@@ -18,17 +19,34 @@ const categoryBadge: Record<ActivityCategory, string> = {
 }
 
 export function AdminLogsView() {
+  const [logs, setLogs] = useState<AdminActivityLog[]>([])
+  const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<'all' | ActivityCategory>('all')
 
+  useEffect(() => {
+    let active = true
+    apiFetch<{ logs: AdminActivityLog[] }>('/api/admin/logs')
+      .then((res) => {
+        if (active) setLogs(res.logs)
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return initialAdminLogs.filter((log) => {
+    return logs.filter((log) => {
       if (category !== 'all' && log.category !== category) return false
       if (!q) return true
       return `${log.actor} ${log.action} ${log.target} ${log.ipAddress}`.toLowerCase().includes(q)
     })
-  }, [query, category])
+  }, [logs, query, category])
 
   return (
     <AdminShell
@@ -72,8 +90,12 @@ export function AdminLogsView() {
       </div>
 
       <section className="reveal overflow-hidden rounded-2xl border border-border bg-card shadow-(--shadow-card)">
-        {filtered.length === 0 ? (
-          <div className="px-6 py-16 text-center text-sm text-muted-foreground">No audit log entries match your filters.</div>
+        {loading ? (
+          <div className="px-6 py-16 text-center text-sm text-muted-foreground">Loading audit logs…</div>
+        ) : filtered.length === 0 ? (
+          <div className="px-6 py-16 text-center text-sm text-muted-foreground">
+            {logs.length === 0 ? 'No admin activity logs recorded yet.' : 'No audit log entries match your filters.'}
+          </div>
         ) : (
           <ul className="divide-y divide-border">
             {filtered.map((log) => (

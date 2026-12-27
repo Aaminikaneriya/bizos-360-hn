@@ -1,16 +1,13 @@
 'use client'
 
 import { Building2, Eye, Play, Search, ShieldBan, Users } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { AdminConfirmDialog } from '@/components/admin/confirm-dialog'
 import { ToastBanner, useToast } from '@/components/shared/toast-banner'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import {
-  initialAdminWorkspaces,
-  type AdminWorkspace,
-  type AdminWorkspaceStatus,
-} from '@/lib/admin-data'
+import type { AdminWorkspace, AdminWorkspaceStatus } from '@/lib/admin-data'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
 import { cn } from '@/lib/utils'
 
 const wsStatusBadge: Record<AdminWorkspaceStatus, string> = {
@@ -20,7 +17,8 @@ const wsStatusBadge: Record<AdminWorkspaceStatus, string> = {
 }
 
 export function AdminWorkspacesView() {
-  const [workspaces, setWorkspaces] = useState<AdminWorkspace[]>(initialAdminWorkspaces)
+  const [workspaces, setWorkspaces] = useState<AdminWorkspace[]>([])
+  const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | AdminWorkspaceStatus>('all')
   const [planFilter, setPlanFilter] = useState<'all' | 'Free' | 'Starter' | 'Professional' | 'Business'>('all')
@@ -30,6 +28,23 @@ export function AdminWorkspacesView() {
     nextStatus: 'active' | 'suspended'
   } | null>(null)
   const { message, notify, dismiss } = useToast()
+
+  useEffect(() => {
+    let active = true
+    apiFetch<{ workspaces: AdminWorkspace[] }>('/api/admin/workspaces')
+      .then((res) => {
+        if (active) setWorkspaces(res.workspaces)
+      })
+      .catch((err) => {
+        if (active) notify(err instanceof ApiClientError ? err.message : 'Unable to load workspaces.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [notify])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -41,12 +56,20 @@ export function AdminWorkspacesView() {
     })
   }, [workspaces, query, statusFilter, planFilter])
 
-  function updateStatus(ws: AdminWorkspace, nextStatus: 'active' | 'suspended') {
-    setWorkspaces((prev) => prev.map((w) => (w.id === ws.id ? { ...w, status: nextStatus } : w)))
-    if (selectedWs?.id === ws.id) {
-      setSelectedWs((prev) => (prev ? { ...prev, status: nextStatus } : null))
+  async function updateStatus(ws: AdminWorkspace, nextStatus: 'active' | 'suspended') {
+    try {
+      await apiFetch(`/api/admin/workspaces/${ws.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      })
+      setWorkspaces((prev) => prev.map((w) => (w.id === ws.id ? { ...w, status: nextStatus } : w)))
+      if (selectedWs?.id === ws.id) {
+        setSelectedWs((prev) => (prev ? { ...prev, status: nextStatus } : null))
+      }
+      notify(`${ws.name} ${nextStatus === 'suspended' ? 'suspended' : 'reactivated'}`)
+    } catch (err) {
+      notify(err instanceof ApiClientError ? err.message : 'Unable to update workspace status.')
     }
-    notify(`${ws.name} ${nextStatus === 'suspended' ? 'suspended' : 'reactivated'} (UI preview)`)
   }
 
   return (
@@ -110,7 +133,9 @@ export function AdminWorkspacesView() {
       </section>
 
       <section className="reveal overflow-hidden rounded-2xl border border-border bg-card shadow-(--shadow-card)">
-        {filtered.length === 0 ? (
+        {loading ? (
+          <div className="px-6 py-16 text-center text-sm text-muted-foreground">Loading workspaces…</div>
+        ) : filtered.length === 0 ? (
           <div className="px-6 py-16 text-center text-sm text-muted-foreground">No workspaces match your filters.</div>
         ) : (
           <div className="overflow-x-auto">
@@ -278,12 +303,12 @@ export function AdminWorkspacesView() {
         description={
           confirmWs?.nextStatus === 'suspended'
             ? 'Members of this workspace will lose workspace access until reactivated.'
-            : 'Restores active workspace access in this UI preview.'
+            : 'Restores active workspace access for all workspace members.'
         }
         confirmLabel={confirmWs?.nextStatus === 'suspended' ? 'Suspend Workspace' : 'Reactivate Workspace'}
         tone={confirmWs?.nextStatus === 'suspended' ? 'destructive' : 'primary'}
         onConfirm={() => {
-          if (confirmWs) updateStatus(confirmWs.workspace, confirmWs.nextStatus)
+          if (confirmWs) void updateStatus(confirmWs.workspace, confirmWs.nextStatus)
         }}
       />
 

@@ -10,6 +10,8 @@ const UserSchema = new Schema(
     phone: { type: String, default: '' },
     location: { type: String, default: '' },
     timezone: { type: String, default: 'UTC' },
+    country: { type: String, default: '' },
+    status: { type: String, enum: ['active', 'suspended', 'deactivated'], default: 'active', index: true },
     emailVerified: { type: Boolean, default: false },
     otpHash: { type: String, select: false },
     otpExpiresAt: { type: Date, select: false },

@@ -1,10 +1,11 @@
 'use client'
 
 import { FileText, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { initialAdminPayments, type AdminPayment, type PaymentStatus } from '@/lib/admin-data'
+import type { AdminPayment, PaymentStatus } from '@/lib/admin-data'
+import { apiFetch } from '@/lib/client/api'
 import { cn } from '@/lib/utils'
 
 const payStatusBadge: Record<PaymentStatus, string> = {
@@ -14,20 +15,37 @@ const payStatusBadge: Record<PaymentStatus, string> = {
 }
 
 export function AdminPaymentsView() {
+  const [payments, setPayments] = useState<AdminPayment[]>([])
+  const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | PaymentStatus>('all')
   const [invoicePayment, setInvoicePayment] = useState<AdminPayment | null>(null)
 
+  useEffect(() => {
+    let active = true
+    apiFetch<{ payments: AdminPayment[] }>('/api/admin/payments')
+      .then((res) => {
+        if (active) setPayments(res.payments)
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return initialAdminPayments.filter((p) => {
+    return payments.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false
       if (!q) return true
       return `${p.reference} ${p.workspaceName} ${p.customerEmail} ${p.planName} ${p.invoiceNumber ?? ''}`
         .toLowerCase()
         .includes(q)
     })
-  }, [query, statusFilter])
+  }, [payments, query, statusFilter])
 
   return (
     <AdminShell
@@ -66,8 +84,12 @@ export function AdminPaymentsView() {
       </section>
 
       <section className="reveal overflow-hidden rounded-2xl border border-border bg-card shadow-(--shadow-card)">
-        {filtered.length === 0 ? (
-          <div className="px-6 py-16 text-center text-sm text-muted-foreground">No payments match your filters.</div>
+        {loading ? (
+          <div className="px-6 py-16 text-center text-sm text-muted-foreground">Loading payment ledger…</div>
+        ) : filtered.length === 0 ? (
+          <div className="px-6 py-16 text-center text-sm text-muted-foreground">
+            {payments.length === 0 ? 'No Stripe checkout payments recorded yet.' : 'No payments match your filters.'}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">

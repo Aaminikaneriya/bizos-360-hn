@@ -5,6 +5,8 @@ const WorkspaceSchema = new Schema(
     name: { type: String, required: true, trim: true, maxlength: 120 },
     slug: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
     ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    status: { type: String, enum: ['active', 'trial', 'suspended'], default: 'active', index: true },
+    region: { type: String, default: '' },
     legalName: { type: String, default: '' },
     taxId: { type: String, default: '' },
     billingEmail: { type: String, default: '' },

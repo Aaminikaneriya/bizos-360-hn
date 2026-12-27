@@ -20,6 +20,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { LogoMark } from '@/components/dashboard/logo'
+import { apiFetch } from '@/lib/client/api'
 import { cn } from '@/lib/utils'
 
 export type AdminNavItem = {
@@ -40,8 +41,6 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { label: 'Settings', href: '/admin/settings', icon: Settings },
 ]
 
-export const ADMIN_PREVIEW_KEY = 'bizos_super_admin_preview'
-
 export function AdminShell({
   title,
   subtitle,
@@ -54,30 +53,42 @@ export function AdminShell({
   const pathname = usePathname()
   const router = useRouter()
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [previewReady, setPreviewReady] = useState(false)
+  const [sessionReady, setSessionReady] = useState(false)
+  const [adminIdentity, setAdminIdentity] = useState<{ name: string; email: string }>({
+    name: 'Platform Owner',
+    email: 'owner@bizos360.com',
+  })
 
   useEffect(() => {
-    // Frontend-only UI preview gate: redirects unstarted preview visits back to /admin login UI.
-    // Real server-side cookie/session enforcement will be added in the backend phase.
-    const hasPreview = typeof window !== 'undefined' && window.sessionStorage.getItem(ADMIN_PREVIEW_KEY) === '1'
-    if (!hasPreview) {
-      router.replace('/admin')
-      return
+    let active = true
+    apiFetch<{ authenticated: boolean; admin: { name: string; email: string } }>('/api/admin/auth/me')
+      .then((res) => {
+        if (!active) return
+        if (!res.authenticated) {
+          router.replace('/admin')
+          return
+        }
+        setAdminIdentity({ name: res.admin.name, email: res.admin.email })
+        setSessionReady(true)
+      })
+      .catch(() => {
+        if (active) router.replace('/admin')
+      })
+    return () => {
+      active = false
     }
-    setPreviewReady(true)
   }, [router])
 
-  function handleLogout() {
-    if (typeof window !== 'undefined') {
-      window.sessionStorage.removeItem(ADMIN_PREVIEW_KEY)
-    }
+  async function handleLogout() {
+    await apiFetch('/api/admin/auth/logout', { method: 'POST' }).catch(() => null)
     router.push('/admin')
+    router.refresh()
   }
 
-  if (!previewReady) {
+  if (!sessionReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
-        Loading Super Admin Console…
+        Verifying Super Admin session…
       </div>
     )
   }
@@ -154,8 +165,8 @@ export function AdminShell({
               <ShieldCheck className="size-4" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-foreground">Platform Owner</p>
-              <p className="truncate text-[11px] text-muted-foreground">UI Preview Session</p>
+              <p className="truncate text-xs font-semibold text-foreground">{adminIdentity.name}</p>
+              <p className="truncate text-[11px] text-muted-foreground">{adminIdentity.email}</p>
             </div>
           </div>
 
@@ -188,8 +199,8 @@ export function AdminShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-2.5">
-            <span className="hidden items-center gap-1.5 rounded-full border border-gold/40 bg-gold-soft px-3 py-1 text-[11px] font-semibold text-gold-foreground sm:inline-flex">
-              Frontend UI Preview
+            <span className="hidden items-center gap-1.5 rounded-full border border-primary/25 bg-secondary px-3 py-1 text-[11px] font-semibold text-primary sm:inline-flex">
+              Protected Console
             </span>
             <Link
               href="/"

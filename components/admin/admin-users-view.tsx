@@ -1,12 +1,13 @@
 'use client'
 
 import { CheckCircle2, Clock, Eye, Search, ShieldBan, UserCheck, UserX } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { AdminConfirmDialog } from '@/components/admin/confirm-dialog'
 import { ToastBanner, useToast } from '@/components/shared/toast-banner'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { initialAdminUsers, type AdminUser, type AdminUserStatus } from '@/lib/admin-data'
+import type { AdminUser, AdminUserStatus } from '@/lib/admin-data'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
 import { cn } from '@/lib/utils'
 
 const statusBadge: Record<AdminUserStatus, string> = {
@@ -16,7 +17,8 @@ const statusBadge: Record<AdminUserStatus, string> = {
 }
 
 export function AdminUsersView() {
-  const [users, setUsers] = useState<AdminUser[]>(initialAdminUsers)
+  const [users, setUsers] = useState<AdminUser[]>([])
+  const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | AdminUserStatus>('all')
   const [verifiedFilter, setVerifiedFilter] = useState<'all' | 'verified' | 'unverified'>('all')
@@ -26,6 +28,23 @@ export function AdminUsersView() {
     nextStatus: AdminUserStatus
   } | null>(null)
   const { message, notify, dismiss } = useToast()
+
+  useEffect(() => {
+    let active = true
+    apiFetch<{ users: AdminUser[] }>('/api/admin/users')
+      .then((res) => {
+        if (active) setUsers(res.users)
+      })
+      .catch((err) => {
+        if (active) notify(err instanceof ApiClientError ? err.message : 'Unable to load users.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [notify])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -38,12 +57,20 @@ export function AdminUsersView() {
     })
   }, [users, query, statusFilter, verifiedFilter])
 
-  function applyStatusChange(user: AdminUser, nextStatus: AdminUserStatus) {
-    setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, status: nextStatus } : u)))
-    if (selectedUser?.id === user.id) {
-      setSelectedUser((prev) => (prev ? { ...prev, status: nextStatus } : null))
+  async function applyStatusChange(user: AdminUser, nextStatus: AdminUserStatus) {
+    try {
+      await apiFetch(`/api/admin/users/${user.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      })
+      setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, status: nextStatus } : u)))
+      if (selectedUser?.id === user.id) {
+        setSelectedUser((prev) => (prev ? { ...prev, status: nextStatus } : null))
+      }
+      notify(`${user.name} account updated to ${nextStatus}`)
+    } catch (err) {
+      notify(err instanceof ApiClientError ? err.message : 'Unable to update user status.')
     }
-    notify(`${user.name} account marked ${nextStatus} (UI preview)`)
   }
 
   return (
@@ -104,7 +131,9 @@ export function AdminUsersView() {
       </section>
 
       <section className="reveal overflow-hidden rounded-2xl border border-border bg-card shadow-(--shadow-card)">
-        {filtered.length === 0 ? (
+        {loading ? (
+          <div className="px-6 py-16 text-center text-sm text-muted-foreground">Loading registered users…</div>
+        ) : filtered.length === 0 ? (
           <div className="px-6 py-16 text-center text-sm text-muted-foreground">No users match your filters.</div>
         ) : (
           <div className="overflow-x-auto">
@@ -290,7 +319,7 @@ export function AdminUsersView() {
         }
         description={
           pendingAction?.nextStatus === 'active'
-            ? 'This will restore sign-in access for this user in the UI preview list.'
+            ? 'This will restore sign-in and workspace access for this user.'
             : `Confirm changing ${pendingAction?.user.email} status to "${pendingAction?.nextStatus}".`
         }
         confirmLabel={
@@ -302,7 +331,7 @@ export function AdminUsersView() {
         }
         tone={pendingAction?.nextStatus === 'active' ? 'primary' : 'destructive'}
         onConfirm={() => {
-          if (pendingAction) applyStatusChange(pendingAction.user, pendingAction.nextStatus)
+          if (pendingAction) void applyStatusChange(pendingAction.user, pendingAction.nextStatus)
         }}
       />
 

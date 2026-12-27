@@ -1,16 +1,13 @@
 'use client'
 
 import { Eye, Mail, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { ToastBanner, useToast } from '@/components/shared/toast-banner'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import {
-  initialContactInquiries,
-  type ContactInquiry,
-  type InquiryStatus,
-} from '@/lib/admin-data'
+import type { ContactInquiry, InquiryStatus } from '@/lib/admin-data'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
 import { cn } from '@/lib/utils'
 
 const inquiryStatuses: InquiryStatus[] = ['New', 'Reviewed', 'Replied', 'Archived']
@@ -23,11 +20,29 @@ const statusBadge: Record<InquiryStatus, string> = {
 }
 
 export function AdminInquiriesView() {
-  const [inquiries, setInquiries] = useState<ContactInquiry[]>(initialContactInquiries)
+  const [inquiries, setInquiries] = useState<ContactInquiry[]>([])
+  const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | InquiryStatus>('all')
   const [selected, setSelected] = useState<ContactInquiry | null>(null)
   const { message, notify, dismiss } = useToast()
+
+  useEffect(() => {
+    let active = true
+    apiFetch<{ inquiries: ContactInquiry[] }>('/api/admin/inquiries')
+      .then((res) => {
+        if (active) setInquiries(res.inquiries)
+      })
+      .catch((err) => {
+        if (active) notify(err instanceof ApiClientError ? err.message : 'Unable to load inquiries.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [notify])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -38,12 +53,20 @@ export function AdminInquiriesView() {
     })
   }, [inquiries, query, statusFilter])
 
-  function updateStatus(id: string, nextStatus: InquiryStatus) {
-    setInquiries((prev) => prev.map((x) => (x.id === id ? { ...x, status: nextStatus } : x)))
-    if (selected?.id === id) {
-      setSelected((prev) => (prev ? { ...prev, status: nextStatus } : null))
+  async function updateStatus(id: string, nextStatus: InquiryStatus) {
+    try {
+      await apiFetch(`/api/admin/inquiries/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      })
+      setInquiries((prev) => prev.map((x) => (x.id === id ? { ...x, status: nextStatus } : x)))
+      if (selected?.id === id) {
+        setSelected((prev) => (prev ? { ...prev, status: nextStatus } : null))
+      }
+      notify(`Inquiry marked as ${nextStatus}`)
+    } catch (err) {
+      notify(err instanceof ApiClientError ? err.message : 'Unable to update inquiry.')
     }
-    notify(`Inquiry marked as ${nextStatus} (UI preview)`)
   }
 
   return (
@@ -80,8 +103,12 @@ export function AdminInquiriesView() {
       </section>
 
       <section className="reveal overflow-hidden rounded-2xl border border-border bg-card shadow-(--shadow-card)">
-        {filtered.length === 0 ? (
-          <div className="px-6 py-16 text-center text-sm text-muted-foreground">No contact inquiries match your filters.</div>
+        {loading ? (
+          <div className="px-6 py-16 text-center text-sm text-muted-foreground">Loading contact inquiries…</div>
+        ) : filtered.length === 0 ? (
+          <div className="px-6 py-16 text-center text-sm text-muted-foreground">
+            {inquiries.length === 0 ? 'No contact inquiries submitted yet.' : 'No contact inquiries match your filters.'}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">

@@ -1,20 +1,19 @@
 'use client'
 
 import { Check, Layers, Pencil, Plus, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AdminShell } from '@/components/admin/admin-shell'
 import { ToastBanner, useToast } from '@/components/shared/toast-banner'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   ALL_PLATFORM_MODULES,
-  initialAdminPlans,
-  initialAdminSubscriptions,
   type AdminPlan,
   type AdminSubscription,
   type ModuleKey,
   type SubscriptionStatus,
 } from '@/lib/admin-data'
+import { apiFetch, ApiClientError } from '@/lib/client/api'
 import { cn } from '@/lib/utils'
 
 const subStatusBadge: Record<SubscriptionStatus, string> = {
@@ -41,8 +40,10 @@ function emptyModules(): Record<ModuleKey, boolean> {
 }
 
 export function AdminPlansView() {
-  const [plans, setPlans] = useState<AdminPlan[]>(initialAdminPlans)
-  const [subscriptions] = useState<AdminSubscription[]>(initialAdminSubscriptions)
+  const [plans, setPlans] = useState<AdminPlan[]>([])
+  const [subscriptions, setSubscriptions] = useState<AdminSubscription[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
   const [activeTab, setActiveTab] = useState<'plans' | 'subscriptions'>('plans')
   const [subFilter, setSubFilter] = useState<'all' | SubscriptionStatus>('all')
   const [subQuery, setSubQuery] = useState('')
@@ -59,6 +60,25 @@ export function AdminPlansView() {
   const [modules, setModules] = useState<Record<ModuleKey, boolean>>(emptyModules())
   const [formError, setFormError] = useState('')
   const { message, notify, dismiss } = useToast()
+
+  useEffect(() => {
+    let active = true
+    apiFetch<{ plans: AdminPlan[]; subscriptions: AdminSubscription[] }>('/api/admin/plans')
+      .then((res) => {
+        if (!active) return
+        setPlans(res.plans)
+        setSubscriptions(res.subscriptions)
+      })
+      .catch((err) => {
+        if (active) notify(err instanceof ApiClientError ? err.message : 'Unable to load plans.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [notify])
 
   const filteredSubs = useMemo(() => {
     const q = subQuery.trim().toLowerCase()
@@ -101,7 +121,7 @@ export function AdminPlansView() {
     setModules((prev) => ({ ...prev, [key]: !prev[key] }))
   }
 
-  function handleSavePlan(e: React.FormEvent) {
+  async function handleSavePlan(e: React.FormEvent) {
     e.preventDefault()
     if (name.trim().length < 2) {
       setFormError('Plan name is required.')
@@ -109,8 +129,8 @@ export function AdminPlansView() {
     }
     const monthly = Number(monthlyPriceUsd)
     const yearly = Number(yearlyPriceUsd)
-    const seats = Number(maxSeats)
-    const storage = Number(storageGb)
+    const seats = Math.max(1, Number(maxSeats) || 1)
+    const storage = Math.max(1, Number(storageGb) || 1)
     if (Number.isNaN(monthly) || Number.isNaN(yearly) || monthly < 0 || yearly < 0) {
       setFormError('Enter valid non-negative USD pricing.')
       return
@@ -120,42 +140,40 @@ export function AdminPlansView() {
       .map((line) => line.trim())
       .filter(Boolean)
 
-    if (editingPlanId) {
-      setPlans((prev) =>
-        prev.map((p) =>
-          p.id === editingPlanId
-            ? {
-                ...p,
-                name: name.trim(),
-                tagline: tagline.trim(),
-                monthlyPriceUsd: monthly,
-                yearlyPriceUsd: yearly,
-                maxSeats: Math.max(1, seats || 1),
-                storageGb: Math.max(1, storage || 1),
-                features,
-                modules,
-              }
-            : p,
-        ),
-      )
-      notify(`Updated ${name.trim()} plan (UI preview)`)
-    } else {
-      const created: AdminPlan = {
-        id: `plan-${Date.now()}`,
+    setSaving(true)
+    setFormError('')
+    try {
+      const body = {
         name: name.trim(),
         tagline: tagline.trim() || 'Custom BizOS 360 subscription tier',
         monthlyPriceUsd: monthly,
         yearlyPriceUsd: yearly,
-        maxSeats: Math.max(1, seats || 1),
-        storageGb: Math.max(1, storage || 1),
-        active: true,
+        maxSeats: seats,
+        storageGb: storage,
         features,
         modules,
       }
-      setPlans((prev) => [...prev, created])
-      notify(`Created ${created.name} plan (UI preview)`)
+      if (editingPlanId) {
+        const res = await apiFetch<{ plan: AdminPlan }>(`/api/admin/plans/${editingPlanId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        })
+        setPlans((prev) => prev.map((p) => (p.id === editingPlanId ? res.plan : p)))
+        notify(`Updated ${res.plan.name} plan`)
+      } else {
+        const res = await apiFetch<{ plan: AdminPlan }>('/api/admin/plans', {
+          method: 'POST',
+          body: JSON.stringify({ ...body, active: true }),
+        })
+        setPlans((prev) => [...prev, res.plan])
+        notify(`Created ${res.plan.name} plan`)
+      }
+      setDialogOpen(false)
+    } catch (err) {
+      setFormError(err instanceof ApiClientError ? err.message : 'Unable to save plan.')
+    } finally {
+      setSaving(false)
     }
-    setDialogOpen(false)
   }
 
   return (
@@ -199,7 +217,11 @@ export function AdminPlansView() {
         </button>
       </div>
 
-      {activeTab === 'plans' ? (
+      {loading ? (
+        <div className="rounded-2xl border border-border bg-card px-6 py-16 text-center text-sm text-muted-foreground">
+          Loading plans &amp; subscriptions…
+        </div>
+      ) : activeTab === 'plans' ? (
         <section className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-4">
           {plans.map((plan) => (
             <article
@@ -454,9 +476,10 @@ export function AdminPlansView() {
               </button>
               <button
                 type="submit"
-                className="inline-flex h-9 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+                disabled={saving}
+                className="inline-flex h-9 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
-                {editingPlanId ? 'Save Plan Changes' : 'Create Plan'}
+                {saving ? 'Saving…' : editingPlanId ? 'Save Plan Changes' : 'Create Plan'}
               </button>
             </DialogFooter>
           </form>

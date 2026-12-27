@@ -38,6 +38,10 @@ export async function POST(request: Request) {
       throw new ApiError('Invalid email or password.', 401)
     }
 
+    if (user.status && user.status !== 'active') {
+      throw new ApiError(`Your account has been ${user.status}. Please contact support.`, 403)
+    }
+
     if (!user.emailVerified) {
       throw new ApiError('Please verify your email address before signing in.', 403, {
         requiresVerification: true,
@@ -64,6 +68,9 @@ export async function POST(request: Request) {
     const workspace = await WorkspaceModel.findById(membership.workspaceId)
     if (!workspace) {
       throw new ApiError('Workspace not found.', 404)
+    }
+    if (workspace.status === 'suspended') {
+      throw new ApiError('This workspace is currently suspended. Contact BizOS 360 support.', 403)
     }
 
     user.activeWorkspaceId = workspace._id

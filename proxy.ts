@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from '@/lib/server/admin-auth'
 import { SESSION_COOKIE, verifySessionToken } from '@/lib/server/auth'
 
 const PROTECTED_PREFIXES = [
@@ -18,6 +19,16 @@ const PROTECTED_PREFIXES = [
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
+
+  if (pathname.startsWith('/admin/')) {
+    const adminToken = request.cookies.get(ADMIN_SESSION_COOKIE)?.value
+    const adminPayload = adminToken ? await verifyAdminSessionToken(adminToken) : null
+    if (!adminPayload) {
+      return NextResponse.redirect(new URL('/admin', request.url))
+    }
+    return NextResponse.next()
+  }
+
   const isProtected = PROTECTED_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   )
@@ -44,6 +55,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
+    '/admin/:path*',
     '/overview/:path*',
     '/actions/:path*',
     '/clients/:path*',
