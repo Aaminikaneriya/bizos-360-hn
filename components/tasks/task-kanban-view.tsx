@@ -69,7 +69,13 @@ function KanbanCard({
               </span>
             ) : null}
           </div>
-          <MemberAvatar memberId={task.assigneeId} size="sm" />
+          <MemberAvatar
+            memberId={task.assigneeId}
+            name={task.assigneeName}
+            initials={task.assigneeInitials}
+            isMe={Boolean(actions.currentMemberId && task.assigneeId === actions.currentMemberId)}
+            size="sm"
+          />
         </div>
       </button>
     </li>

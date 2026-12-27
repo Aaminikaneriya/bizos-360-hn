@@ -11,7 +11,14 @@ export type Member = {
 
 export type Subtask = { id: string; title: string; done: boolean }
 
-export type TaskComment = { id: string; authorId: string; body: string; time: string }
+export type TaskComment = {
+  id: string
+  authorId: string
+  authorName?: string
+  authorInitials?: string
+  body: string
+  time: string
+}
 
 export type Task = {
   id: string
@@ -21,6 +28,9 @@ export type Task = {
   status: TaskStatus
   priority: TaskPriority
   assigneeId: string
+  assigneeName?: string
+  assigneeInitials?: string
+  projectId?: string
   project: string
   dueDate: string
   tags: string[]

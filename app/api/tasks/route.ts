@@ -1,9 +1,10 @@
+import mongoose from 'mongoose'
 import { z } from 'zod'
 import { MembershipModel } from '@/lib/models/membership'
 import { ProjectModel } from '@/lib/models/project'
 import { TaskModel } from '@/lib/models/task'
 import { logActivity } from '@/lib/server/activity'
-import { created, handleApiError, ok } from '@/lib/server/api-response'
+import { ApiError, created, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 
 const createTaskSchema = z.object({
@@ -18,7 +19,19 @@ const createTaskSchema = z.object({
   tags: z.array(z.string()).optional().default([]),
 })
 
+function makeInitials(name: string) {
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase())
+      .join('') || 'TM'
+  )
+}
+
 function serializeTask(t: Record<string, unknown> & { _id: { toString(): string } }) {
+  const assigneeName = String(t.assigneeName || '')
   return {
     id: t._id.toString(),
     key: t.key,
@@ -27,7 +40,8 @@ function serializeTask(t: Record<string, unknown> & { _id: { toString(): string 
     status: t.status,
     priority: t.priority,
     assigneeId: t.assigneeId ? String(t.assigneeId) : '',
-    assigneeName: t.assigneeName || '',
+    assigneeName,
+    assigneeInitials: assigneeName ? makeInitials(assigneeName) : 'TM',
     projectId: t.projectId ? String(t.projectId) : '',
     project: t.projectName || 'Internal',
     dueDate: t.dueDate,
@@ -82,18 +96,37 @@ export async function POST(request: Request) {
     const ctx = await requireAuth()
     const parsed = createTaskSchema.parse(await request.json())
 
-    const assignee = parsed.assigneeId
-      ? await MembershipModel.findOne({ _id: parsed.assigneeId, workspaceId: ctx.workspace._id })
-      : ctx.membership
+    let assignee = ctx.membership
+    if (parsed.assigneeId) {
+      if (!mongoose.isValidObjectId(parsed.assigneeId)) {
+        throw new ApiError('Invalid assignee ID.', 400)
+      }
+      const foundAssignee = await MembershipModel.findOne({ _id: parsed.assigneeId, workspaceId: ctx.workspace._id })
+      if (!foundAssignee) {
+        throw new ApiError('Assignee does not belong to this workspace.', 400)
+      }
+      assignee = foundAssignee
+    }
 
-    const project = parsed.projectId
-      ? await ProjectModel.findOne({ _id: parsed.projectId, workspaceId: ctx.workspace._id })
-      : parsed.projectName && parsed.projectName !== 'Internal'
-        ? await ProjectModel.findOne({ name: parsed.projectName, workspaceId: ctx.workspace._id })
-        : null
+    let project = null
+    if (parsed.projectId) {
+      if (!mongoose.isValidObjectId(parsed.projectId)) {
+        throw new ApiError('Invalid project ID.', 400)
+      }
+      project = await ProjectModel.findOne({ _id: parsed.projectId, workspaceId: ctx.workspace._id })
+      if (!project) {
+        throw new ApiError('Project does not belong to this workspace.', 400)
+      }
+    } else if (parsed.projectName && parsed.projectName !== 'Internal') {
+      project = await ProjectModel.findOne({ name: parsed.projectName, workspaceId: ctx.workspace._id })
+    }
 
-    const count = await TaskModel.countDocuments({ workspaceId: ctx.workspace._id })
-    const key = `BZ-${140 + count}`
+    const existingKeys = await TaskModel.find({ workspaceId: ctx.workspace._id }).select('key').lean()
+    const maxNum = existingKeys.reduce((max, item) => {
+      const n = Number(String(item.key || '').split('-')[1])
+      return Number.isFinite(n) && n > max ? n : max
+    }, 139)
+    const key = `BZ-${maxNum + 1}`
 
     const createdDoc = await TaskModel.create({
       workspaceId: ctx.workspace._id,

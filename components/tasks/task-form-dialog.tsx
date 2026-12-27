@@ -3,13 +3,10 @@
 import { useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
-  currentMemberId,
-  members,
   priorityLabels,
   priorityOrder,
   statusLabels,
   statusOrder,
-  taskProjects,
   type Task,
   type TaskPriority,
   type TaskStatus,
@@ -22,14 +19,14 @@ export const fieldLabel = 'text-xs font-semibold text-foreground'
 export const textField =
   'w-full rounded-lg border border-border bg-card px-3 text-sm text-foreground transition-all placeholder:text-muted-foreground focus:border-primary/40 focus:ring-4 focus:ring-secondary focus:outline-none'
 
-function blankDraft(todayIso: string, preset: Partial<TaskDraft>): TaskDraft {
+function blankDraft(todayIso: string, defaultAssigneeId: string, projects: string[], preset: Partial<TaskDraft>): TaskDraft {
   return {
     title: '',
     description: '',
     status: 'todo',
     priority: 'medium',
-    assigneeId: currentMemberId,
-    project: taskProjects[0],
+    assigneeId: defaultAssigneeId,
+    project: projects[0] || 'Internal',
     dueDate: todayIso,
     tags: [],
     ...preset,
@@ -38,38 +35,51 @@ function blankDraft(todayIso: string, preset: Partial<TaskDraft>): TaskDraft {
 
 function TaskForm({
   initial,
+  members,
+  projects,
   onSubmit,
   onCancel,
 }: {
   initial: TaskDraft
-  onSubmit: (draft: TaskDraft) => void
+  members: { id: string; name: string }[]
+  projects: string[]
+  onSubmit: (draft: TaskDraft) => Promise<void> | void
   onCancel: () => void
 }) {
   const [draft, setDraft] = useState(initial)
   const [tagsText, setTagsText] = useState(initial.tags.join(', '))
   const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const set = <K extends keyof TaskDraft>(key: K, value: TaskDraft[K]) => setDraft((d) => ({ ...d, [key]: value }))
 
   return (
     <form
       noValidate
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault()
         const title = draft.title.trim()
         if (!title) {
           setError('Give the task a title.')
           return
         }
-        onSubmit({
-          ...draft,
-          title: title.slice(0, 140),
-          description: draft.description.trim(),
-          tags: tagsText
-            .split(',')
-            .map((t) => t.trim())
-            .filter(Boolean)
-            .slice(0, 6),
-        })
+        setSubmitting(true)
+        setError('')
+        try {
+          await onSubmit({
+            ...draft,
+            title: title.slice(0, 140),
+            description: draft.description.trim(),
+            tags: tagsText
+              .split(',')
+              .map((t) => t.trim())
+              .filter(Boolean)
+              .slice(0, 6),
+          })
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Unable to save task.')
+        } finally {
+          setSubmitting(false)
+        }
       }}
       className="flex flex-col gap-4"
     >
@@ -167,7 +177,7 @@ function TaskForm({
             id="new-task-project"
             value={draft.project}
             onChange={(v) => set('project', v)}
-            options={taskProjects.map((p) => ({ value: p, label: p }))}
+            options={projects.map((p) => ({ value: p, label: p }))}
           />
         </div>
         <div className="col-span-2 flex flex-col gap-1.5 sm:col-span-1">
@@ -194,9 +204,10 @@ function TaskForm({
         </button>
         <button
           type="submit"
-          className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-(--shadow-card) transition-all hover:-translate-y-px hover:shadow-(--shadow-lift)"
+          disabled={submitting}
+          className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-(--shadow-card) transition-all hover:-translate-y-px hover:shadow-(--shadow-lift) disabled:opacity-50"
         >
-          Create task
+          {submitting ? 'Creating…' : 'Create task'}
         </button>
       </DialogFooter>
     </form>
@@ -208,13 +219,19 @@ export function TaskFormDialog({
   onOpenChange,
   preset,
   todayIso,
+  members,
+  projects,
+  defaultAssigneeId,
   onSubmit,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   preset: Partial<TaskDraft>
   todayIso: string
-  onSubmit: (draft: TaskDraft) => void
+  members: { id: string; name: string }[]
+  projects: string[]
+  defaultAssigneeId: string
+  onSubmit: (draft: TaskDraft) => Promise<void> | void
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -225,10 +242,12 @@ export function TaskFormDialog({
         </DialogHeader>
         {open ? (
           <TaskForm
-            initial={blankDraft(todayIso, preset)}
+            initial={blankDraft(todayIso, defaultAssigneeId, projects, preset)}
+            members={members}
+            projects={projects}
             onCancel={() => onOpenChange(false)}
-            onSubmit={(draft) => {
-              onSubmit(draft)
+            onSubmit={async (draft) => {
+              await onSubmit(draft)
               onOpenChange(false)
             }}
           />

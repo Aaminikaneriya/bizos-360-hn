@@ -215,7 +215,13 @@ export function TaskCalendarView({ tasks, today, actions }: { tasks: Task[]; tod
                     <span className="truncate text-xs text-muted-foreground">{t.project}</span>
                     <span className="flex items-center gap-2">
                       <PriorityBadge priority={t.priority} />
-                      <MemberAvatar memberId={t.assigneeId} size="sm" />
+                      <MemberAvatar
+                        memberId={t.assigneeId}
+                        name={t.assigneeName}
+                        initials={t.assigneeInitials}
+                        isMe={Boolean(actions.currentMemberId && t.assigneeId === actions.currentMemberId)}
+                        size="sm"
+                      />
                     </span>
                   </span>
                 </button>

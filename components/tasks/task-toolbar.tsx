@@ -5,12 +5,10 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 import {
-  members,
   priorityLabels,
   priorityOrder,
   statusLabels,
   statusOrder,
-  taskProjects,
   type TaskPriority,
   type TaskStatus,
   type TaskView,
@@ -85,6 +83,8 @@ export function TaskToolbar({
   onSortChange,
   resultCount,
   totalCount,
+  members,
+  projects,
 }: {
   view: TaskView
   onViewChange: (view: TaskView) => void
@@ -96,6 +96,8 @@ export function TaskToolbar({
   onSortChange: (s: TaskSort) => void
   resultCount: number
   totalCount: number
+  members: { id: string; name: string }[]
+  projects: string[]
 }) {
   const activeCount = filters.statuses.length + filters.priorities.length + filters.assignees.length + filters.projects.length
 
@@ -204,7 +206,7 @@ export function TaskToolbar({
                 />
                 <FilterGroup
                   title="Project"
-                  options={taskProjects.map((p) => ({ value: p, label: p }))}
+                  options={projects.map((p) => ({ value: p, label: p }))}
                   selected={filters.projects}
                   onToggle={(v) => toggleIn('projects', v)}
                 />

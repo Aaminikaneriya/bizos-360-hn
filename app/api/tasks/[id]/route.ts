@@ -1,10 +1,11 @@
+import mongoose from 'mongoose'
 import { z } from 'zod'
 import { MembershipModel } from '@/lib/models/membership'
 import { ProjectModel } from '@/lib/models/project'
 import { TaskModel } from '@/lib/models/task'
 import { logActivity } from '@/lib/server/activity'
 import { ApiError, handleApiError, ok } from '@/lib/server/api-response'
-import { requireAuth } from '@/lib/server/auth'
+import { makeInitials, requireAuth } from '@/lib/server/auth'
 
 const patchTaskSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
@@ -23,6 +24,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   try {
     const ctx = await requireAuth()
     const { id } = await context.params
+    if (!mongoose.isValidObjectId(id)) throw new ApiError('Invalid task ID.', 400)
     const parsed = patchTaskSchema.parse(await request.json())
 
     const task = await TaskModel.findOne({ _id: id, workspaceId: ctx.workspace._id })
@@ -36,11 +38,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     if (parsed.tags !== undefined) task.tags = parsed.tags
 
     if (parsed.assigneeId) {
-      const assignee = await MembershipModel.findOne({ _id: parsed.assigneeId, workspaceId: ctx.workspace._id })
-      if (assignee) {
-        task.assigneeId = assignee._id
-        task.assigneeName = assignee.name
+      if (!mongoose.isValidObjectId(parsed.assigneeId)) {
+        throw new ApiError('Invalid assignee ID.', 400)
       }
+      const assignee = await MembershipModel.findOne({ _id: parsed.assigneeId, workspaceId: ctx.workspace._id })
+      if (!assignee) {
+        throw new ApiError('Assignee does not belong to this workspace.', 400)
+      }
+      task.assigneeId = assignee._id
+      task.assigneeName = assignee.name
     }
 
     if (parsed.projectName !== undefined) {
@@ -100,7 +106,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         status: obj.status,
         priority: obj.priority,
         assigneeId: obj.assigneeId?.toString() || '',
-        assigneeName: obj.assigneeName,
+        assigneeName: obj.assigneeName || '',
+        assigneeInitials: obj.assigneeName ? makeInitials(obj.assigneeName) : 'TM',
         projectId: obj.projectId?.toString() || '',
         project: obj.projectName,
         dueDate: obj.dueDate,
@@ -131,8 +138,20 @@ export async function DELETE(_request: Request, context: { params: Promise<{ id:
   try {
     const ctx = await requireAuth({ roles: ['Owner', 'Admin', 'Manager'] })
     const { id } = await context.params
+    if (!mongoose.isValidObjectId(id)) throw new ApiError('Invalid task ID.', 400)
     const deleted = await TaskModel.findOneAndDelete({ _id: id, workspaceId: ctx.workspace._id })
     if (!deleted) throw new ApiError('Task not found.', 404)
+
+    await logActivity({
+      workspaceId: ctx.workspace._id,
+      actorId: ctx.user._id,
+      actorName: ctx.user.name,
+      actorInitials: ctx.user.avatarInitials,
+      action: 'deleted task',
+      target: `${deleted.key} · ${deleted.title}`,
+      type: 'task',
+    })
+
     return ok({ deleted: true })
   } catch (err) {
     return handleApiError(err)

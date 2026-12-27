@@ -6,15 +6,11 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
 import {
-  currentMemberId,
-  getMember,
   isOverdue,
-  members,
   priorityLabels,
   priorityOrder,
   statusLabels,
   statusOrder,
-  taskProjects,
   type Task,
   type TaskPriority,
   type TaskStatus,
@@ -22,40 +18,57 @@ import {
 import { fieldLabel, textField } from './task-form-dialog'
 import { FieldSelect, MemberAvatar, PriorityBadge, StatusBadge, TagPill } from './task-primitives'
 
+export type TaskDetailUpdatePatch = Partial<Task> & { addComment?: string }
+
 function DetailBody({
   task,
   todayIso,
+  members,
+  projects,
+  currentMemberId,
+  canDelete,
   onUpdate,
   onDelete,
   onClose,
 }: {
   task: Task
   todayIso: string
-  onUpdate: (id: string, patch: Partial<Task>) => void
-  onDelete: (id: string) => void
+  members: { id: string; name: string; initials?: string }[]
+  projects: string[]
+  currentMemberId: string
+  canDelete: boolean
+  onUpdate: (id: string, patch: TaskDetailUpdatePatch) => Promise<void> | void
+  onDelete: (id: string) => Promise<void> | void
   onClose: () => void
 }) {
+  const [titleDraft, setTitleDraft] = useState(task.title)
+  const [descDraft, setDescDraft] = useState(task.description)
   const [newSubtask, setNewSubtask] = useState('')
   const [comment, setComment] = useState('')
+  const [commentSubmitting, setCommentSubmitting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const update = (patch: Partial<Task>) => onUpdate(task.id, patch)
+  const [deleting, setDeleting] = useState(false)
+  const update = (patch: TaskDetailUpdatePatch) => onUpdate(task.id, patch)
   const doneSubtasks = task.subtasks.filter((s) => s.done).length
   const overdue = isOverdue(task, todayIso)
 
   function addSubtask() {
     const title = newSubtask.trim()
     if (!title) return
-    update({ subtasks: [...task.subtasks, { id: `${task.id}-s${Date.now()}`, title: title.slice(0, 120), done: false }] })
+    void update({ subtasks: [...task.subtasks, { id: `${task.id}-s${Date.now()}`, title: title.slice(0, 120), done: false }] })
     setNewSubtask('')
   }
 
-  function addComment() {
+  async function addComment() {
     const body = comment.trim()
-    if (!body) return
-    update({
-      comments: [...task.comments, { id: `${task.id}-c${Date.now()}`, authorId: currentMemberId, body: body.slice(0, 1000), time: 'Just now' }],
-    })
-    setComment('')
+    if (!body || commentSubmitting) return
+    setCommentSubmitting(true)
+    try {
+      await update({ addComment: body.slice(0, 1000) })
+      setComment('')
+    } finally {
+      setCommentSubmitting(false)
+    }
   }
 
   return (
@@ -85,10 +98,14 @@ function DetailBody({
         <textarea
           id="detail-title"
           rows={2}
-          value={task.title}
+          value={titleDraft}
           maxLength={140}
-          onChange={(e) => update({ title: e.target.value })}
-          onBlur={(e) => !e.target.value.trim() && update({ title: 'Untitled task' })}
+          onChange={(e) => setTitleDraft(e.target.value)}
+          onBlur={() => {
+            const clean = titleDraft.trim() || 'Untitled task'
+            setTitleDraft(clean)
+            if (clean !== task.title) void update({ title: clean })
+          }}
           className="-mx-2 resize-none rounded-lg border border-transparent px-2 py-1 text-xl leading-snug font-semibold tracking-tight text-foreground transition-colors hover:border-border focus:border-primary/40 focus:ring-4 focus:ring-secondary focus:outline-none"
         />
         <SheetDescription className="flex flex-wrap items-center gap-2">
@@ -158,7 +175,10 @@ function DetailBody({
               id="detail-project"
               value={task.project}
               onChange={(v) => update({ project: v })}
-              options={taskProjects.map((p) => ({ value: p, label: p }))}
+              options={(projects.includes(task.project) ? projects : [task.project, ...projects]).map((p) => ({
+                value: p,
+                label: p,
+              }))}
             />
           </div>
         </section>
@@ -170,8 +190,11 @@ function DetailBody({
           <textarea
             id="detail-description"
             rows={4}
-            value={task.description}
-            onChange={(e) => update({ description: e.target.value })}
+            value={descDraft}
+            onChange={(e) => setDescDraft(e.target.value)}
+            onBlur={() => {
+              if (descDraft !== task.description) void update({ description: descDraft })
+            }}
             placeholder="Add more detail…"
             className={cn(textField, 'resize-none py-2 leading-relaxed')}
           />
@@ -257,18 +280,28 @@ function DetailBody({
           </h3>
           {task.comments.length ? (
             <ul className="flex flex-col gap-3">
-              {task.comments.map((c) => (
-                <li key={c.id} className="flex gap-2.5">
-                  <MemberAvatar memberId={c.authorId} size="sm" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-1 rounded-xl bg-background px-3 py-2 ring-1 ring-border">
-                    <p className="flex items-baseline justify-between gap-2">
-                      <span className="text-xs font-semibold text-foreground">{getMember(c.authorId).name}</span>
-                      <span className="font-mono text-[10px] text-muted-foreground">{c.time}</span>
-                    </p>
-                    <p className="text-sm leading-relaxed text-pretty text-foreground">{c.body}</p>
-                  </div>
-                </li>
-              ))}
+              {task.comments.map((c) => {
+                const author = members.find((m) => m.id === c.authorId)
+                const authorName = c.authorName || author?.name || 'Team Member'
+                return (
+                  <li key={c.id} className="flex gap-2.5">
+                    <MemberAvatar
+                      memberId={c.authorId}
+                      name={authorName}
+                      initials={c.authorInitials || author?.initials}
+                      isMe={Boolean(currentMemberId && c.authorId === currentMemberId)}
+                      size="sm"
+                    />
+                    <div className="flex min-w-0 flex-1 flex-col gap-1 rounded-xl bg-background px-3 py-2 ring-1 ring-border">
+                      <p className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground">{authorName}</span>
+                        <span className="font-mono text-[10px] text-muted-foreground">{c.time}</span>
+                      </p>
+                      <p className="text-sm leading-relaxed text-pretty text-foreground">{c.body}</p>
+                    </div>
+                  </li>
+                )
+              })}
             </ul>
           ) : (
             <p className="text-sm text-muted-foreground">No comments yet.</p>
@@ -276,7 +309,7 @@ function DetailBody({
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              addComment()
+              void addComment()
             }}
             className="flex flex-col gap-2"
           >
@@ -291,7 +324,7 @@ function DetailBody({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                   e.preventDefault()
-                  addComment()
+                  void addComment()
                 }
               }}
               placeholder="Write a comment…"
@@ -299,25 +332,35 @@ function DetailBody({
             />
             <button
               type="submit"
-              disabled={!comment.trim()}
+              disabled={!comment.trim() || commentSubmitting}
               className="inline-flex h-8 items-center self-end rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-opacity disabled:opacity-40"
             >
-              Comment
+              {commentSubmitting ? 'Posting…' : 'Comment'}
             </button>
           </form>
         </section>
       </div>
 
       <footer className="flex items-center justify-between gap-2 border-t border-border bg-background/60 px-5 py-3">
-        {confirmDelete ? (
+        {!canDelete ? (
+          <span className="text-xs text-muted-foreground">Only managers &amp; admins can delete tasks</span>
+        ) : confirmDelete ? (
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium text-foreground">Delete this task?</span>
             <button
               type="button"
-              onClick={() => onDelete(task.id)}
-              className="h-8 rounded-lg bg-destructive px-3 text-xs font-semibold text-primary-foreground"
+              disabled={deleting}
+              onClick={async () => {
+                setDeleting(true)
+                try {
+                  await onDelete(task.id)
+                } finally {
+                  setDeleting(false)
+                }
+              }}
+              className="h-8 rounded-lg bg-destructive px-3 text-xs font-semibold text-primary-foreground disabled:opacity-50"
             >
-              Delete
+              {deleting ? 'Deleting…' : 'Delete'}
             </button>
             <button
               type="button"
@@ -364,21 +407,40 @@ function DetailBody({
 export function TaskDetailSheet({
   task,
   todayIso,
+  members,
+  projects,
+  currentMemberId,
+  canDelete,
   onClose,
   onUpdate,
   onDelete,
 }: {
   task: Task | null
   todayIso: string
+  members: { id: string; name: string; initials?: string }[]
+  projects: string[]
+  currentMemberId: string
+  canDelete: boolean
   onClose: () => void
-  onUpdate: (id: string, patch: Partial<Task>) => void
-  onDelete: (id: string) => void
+  onUpdate: (id: string, patch: TaskDetailUpdatePatch) => Promise<void> | void
+  onDelete: (id: string) => Promise<void> | void
 }) {
   return (
     <Sheet open={task !== null} onOpenChange={(open) => !open && onClose()}>
       <SheetContent side="right" showCloseButton={false} className="flex w-full flex-col gap-0 p-0 sm:max-w-lg">
         {task ? (
-          <DetailBody key={task.id} task={task} todayIso={todayIso} onUpdate={onUpdate} onDelete={onDelete} onClose={onClose} />
+          <DetailBody
+            key={task.id}
+            task={task}
+            todayIso={todayIso}
+            members={members}
+            projects={projects}
+            currentMemberId={currentMemberId}
+            canDelete={canDelete}
+            onUpdate={onUpdate}
+            onDelete={onDelete}
+            onClose={onClose}
+          />
         ) : null}
       </SheetContent>
     </Sheet>

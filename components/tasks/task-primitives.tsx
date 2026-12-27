@@ -4,9 +4,7 @@ import { CalendarClock, Check } from 'lucide-react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import {
-  currentMemberId,
   formatDue,
-  getMember,
   isOverdue,
   priorityLabels,
   statusLabels,
@@ -85,12 +83,33 @@ export function StatusBadge({ status }: { status: TaskStatus }) {
   )
 }
 
-export function MemberAvatar({ memberId, size = 'md', className }: { memberId: string; size?: 'sm' | 'md'; className?: string }) {
-  const member = getMember(memberId)
-  const isMe = member.id === currentMemberId
+export function MemberAvatar({
+  name,
+  initials,
+  isMe = false,
+  size = 'md',
+  className,
+}: {
+  memberId?: string
+  name?: string
+  initials?: string
+  isMe?: boolean
+  size?: 'sm' | 'md'
+  className?: string
+}) {
+  const displayName = name || 'Team Member'
+  const computedInitials =
+    initials ||
+    displayName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase())
+      .join('') ||
+    'TM'
   return (
     <span
-      title={member.name}
+      title={displayName}
       className={cn(
         'flex shrink-0 items-center justify-center rounded-full font-semibold',
         size === 'sm' ? 'size-6 text-[9px]' : 'size-7 text-[10px]',
@@ -98,8 +117,8 @@ export function MemberAvatar({ memberId, size = 'md', className }: { memberId: s
         className,
       )}
     >
-      {member.initials}
-      <span className="sr-only">{member.name}</span>
+      {computedInitials}
+      <span className="sr-only">{displayName}</span>
     </span>
   )
 }

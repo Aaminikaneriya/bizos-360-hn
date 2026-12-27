@@ -77,7 +77,12 @@ function TaskRow({ task, todayIso, actions }: { task: Task; todayIso: string; ac
       </td>
       <td className="hidden px-3 py-3 text-sm whitespace-nowrap text-muted-foreground lg:table-cell">{task.project}</td>
       <td className="hidden px-3 py-3 md:table-cell">
-        <MemberAvatar memberId={task.assigneeId} />
+        <MemberAvatar
+          memberId={task.assigneeId}
+          name={task.assigneeName}
+          initials={task.assigneeInitials}
+          isMe={Boolean(actions.currentMemberId && task.assigneeId === actions.currentMemberId)}
+        />
       </td>
       <td className="hidden px-3 py-3 md:table-cell">
         <PriorityBadge priority={task.priority} />
