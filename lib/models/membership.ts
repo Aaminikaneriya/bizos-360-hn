@@ -16,7 +16,12 @@ const MembershipSchema = new Schema(
     phone: { type: String, default: '' },
     location: { type: String, default: 'Remote' },
     timezone: { type: String, default: 'UTC' },
-    status: { type: String, enum: ['Active', 'Remote', 'On Leave', 'Invited'], default: 'Active' },
+    status: {
+      type: String,
+      enum: ['Active', 'Remote', 'On Leave', 'Invited', 'Inactive', 'Resigned'],
+      default: 'Active',
+    },
+    hrAccess: { type: Boolean, default: false },
     capacityHours: { type: Number, default: 40, min: 1, max: 80 },
     allocatedHours: { type: Number, default: 24, min: 0, max: 80 },
     billableRate: { type: Number, default: 150, min: 0 },
