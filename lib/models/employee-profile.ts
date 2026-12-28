@@ -83,6 +83,8 @@ const EmployeeProfileSchema = new Schema(
     emergencyContactRelation: { type: String, default: '', trim: true, maxlength: 60 },
     leaveAllowance: {
       annual: { type: Number, default: 20, min: 0, max: 365 },
+      casual: { type: Number, default: 12, min: 0, max: 365 },
+      paid: { type: Number, default: 15, min: 0, max: 365 },
       sick: { type: Number, default: 10, min: 0, max: 365 },
       personal: { type: Number, default: 5, min: 0, max: 365 },
       parental: { type: Number, default: 15, min: 0, max: 365 },
@@ -119,6 +121,8 @@ export type EmployeeProfileDoc = HydratedDocument<{
   emergencyContactRelation: string
   leaveAllowance: {
     annual: number
+    casual?: number
+    paid?: number
     sick: number
     personal: number
     parental: number

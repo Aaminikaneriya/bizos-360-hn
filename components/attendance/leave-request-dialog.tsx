@@ -1,10 +1,10 @@
 'use client'
 
 import { CalendarPlus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { leaveTypes, type LeaveType } from '@/lib/attendance-data'
+import { primaryLeaveTypes, type AttendanceLeaveBalance, type LeaveType } from '@/lib/attendance-data'
 
 export type LeaveMemberOption = {
   id: string
@@ -12,6 +12,7 @@ export type LeaveMemberOption = {
 }
 
 export type LeaveDraft = {
+  id?: string
   membershipId: string
   leaveType: LeaveType
   startDate: string
@@ -33,6 +34,8 @@ export function LeaveRequestDialog({
   onOpenChange,
   members,
   defaultMemberId,
+  editing,
+  balances = [],
   canSelectMember = true,
   submitting = false,
   onSubmit,
@@ -41,24 +44,32 @@ export function LeaveRequestDialog({
   onOpenChange: (open: boolean) => void
   members: LeaveMemberOption[]
   defaultMemberId?: string
+  editing?: LeaveDraft | null
+  balances?: AttendanceLeaveBalance[]
   canSelectMember?: boolean
   submitting?: boolean
   onSubmit: (draft: LeaveDraft) => Promise<void> | void
 }) {
-  const fallbackId = defaultMemberId || members[0]?.id || ''
+  const fallbackId = editing?.membershipId || defaultMemberId || members[0]?.id || ''
   const [membershipId, setMembershipId] = useState(fallbackId)
-  const [leaveType, setLeaveType] = useState<LeaveType>('Annual')
-  const [startDate, setStartDate] = useState(() => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10))
-  const [endDate, setEndDate] = useState(() => new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10))
-  const [reason, setReason] = useState('')
+  const [leaveType, setLeaveType] = useState<LeaveType>(editing?.leaveType ?? 'Casual')
+  const [startDate, setStartDate] = useState(
+    () => editing?.startDate || new Date(Date.now() + 86_400_000).toISOString().slice(0, 10),
+  )
+  const [endDate, setEndDate] = useState(
+    () => editing?.endDate || new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10),
+  )
+  const [reason, setReason] = useState(editing?.reason ?? '')
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    if (open) {
-      setMembershipId(defaultMemberId || members[0]?.id || '')
-      setError('')
-    }
-  }, [open, defaultMemberId, members])
+  const selectedBalance = balances.find((b) => b.type === leaveType)
+  const requestedDays = startDate && endDate && endDate >= startDate ? countDays(startDate, endDate) : 0
+  const exceedsBalance =
+    !editing &&
+    selectedBalance &&
+    selectedBalance.remaining !== null &&
+    requestedDays > selectedBalance.remaining &&
+    (!canSelectMember || membershipId === defaultMemberId)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -66,17 +77,18 @@ export function LeaveRequestDialog({
       setError('End date must be on or after the start date.')
       return
     }
-    if (reason.trim().length < 4) {
+    if (reason.trim().length < 3) {
       setError('Add a short note or handover context.')
       return
     }
     try {
       await onSubmit({
+        id: editing?.id,
         membershipId,
         leaveType,
         startDate,
         endDate,
-        days: countDays(startDate, endDate),
+        days: requestedDays,
         reason: reason.trim(),
       })
       setReason('')
@@ -87,6 +99,10 @@ export function LeaveRequestDialog({
     }
   }
 
+  const leaveOptions: LeaveType[] = editing && !primaryLeaveTypes.includes(editing.leaveType)
+    ? [...primaryLeaveTypes, editing.leaveType]
+    : [...primaryLeaveTypes, 'Annual']
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex flex-col gap-0 overflow-hidden rounded-2xl p-0 ring-border sm:max-w-lg">
@@ -95,9 +111,11 @@ export function LeaveRequestDialog({
             <CalendarPlus className="size-5" strokeWidth={1.75} aria-hidden="true" />
           </span>
           <div className="flex flex-col gap-1">
-            <DialogTitle className="text-lg font-semibold tracking-tight">Request time off</DialogTitle>
+            <DialogTitle className="text-lg font-semibold tracking-tight">
+              {editing ? 'Edit leave request' : 'Apply for leave'}
+            </DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">
-              Submit leave or remote-work dates for manager approval.
+              Balances and overlapping dates are validated automatically.
             </DialogDescription>
           </div>
         </DialogHeader>
@@ -112,15 +130,15 @@ export function LeaveRequestDialog({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="lr-member" className="text-xs font-semibold text-foreground">
-                Team member
+                Employee
               </label>
               <Select
                 value={membershipId}
                 onValueChange={(v) => v && setMembershipId(v)}
-                disabled={!canSelectMember}
+                disabled={!canSelectMember || Boolean(editing)}
               >
                 <SelectTrigger id="lr-member" className="h-10! w-full bg-card">
-                  <SelectValue placeholder="Select member" />
+                  <SelectValue placeholder="Select employee" />
                 </SelectTrigger>
                 <SelectContent>
                   {members.map((m) => (
@@ -141,7 +159,7 @@ export function LeaveRequestDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {leaveTypes.map((t) => (
+                  {leaveOptions.map((t) => (
                     <SelectItem key={t} value={t}>
                       {t}
                     </SelectItem>
@@ -164,6 +182,20 @@ export function LeaveRequestDialog({
               <input id="lr-end" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} />
             </div>
           </div>
+
+          {selectedBalance ? (
+            <div className="rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-xs">
+              <span className="font-semibold text-foreground">{selectedBalance.type} balance:</span>{' '}
+              {selectedBalance.remaining === null ? (
+                <span className="text-muted-foreground">Unlimited (unpaid)</span>
+              ) : (
+                <span className={exceedsBalance ? 'font-semibold text-destructive' : 'text-primary'}>
+                  {selectedBalance.remaining} day(s) remaining of {selectedBalance.allocated}
+                  {selectedBalance.pending > 0 ? ` (${selectedBalance.pending}d pending)` : ''}
+                </span>
+              )}
+            </div>
+          ) : null}
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="lr-reason" className="text-xs font-semibold text-foreground">
@@ -196,8 +228,10 @@ export function LeaveRequestDialog({
               className="inline-flex h-10 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-(--shadow-card) hover:bg-primary/90 disabled:opacity-60"
             >
               {submitting
-                ? 'Submitting…'
-                : `Submit request (${startDate && endDate && endDate >= startDate ? countDays(startDate, endDate) : 0}d)`}
+                ? 'Saving…'
+                : editing
+                  ? `Save changes (${requestedDays}d)`
+                  : `Submit request (${requestedDays}d)`}
             </button>
           </DialogFooter>
         </form>
