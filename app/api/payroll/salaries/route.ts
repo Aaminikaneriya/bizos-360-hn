@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { MembershipModel } from '@/lib/models/membership'
 import { SalaryProfileModel } from '@/lib/models/salary-profile'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification } from '@/lib/server/notifications'
 import { ApiError, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 import { assertValidObjectId } from '@/lib/server/crm'
@@ -97,6 +98,21 @@ export async function POST(request: Request) {
       target: `${member.name} (${parsed.currency} ${parsed.basicSalary}/${parsed.payFrequency})`,
       type: 'team',
     })
+
+    if (member.userId) {
+      void dispatchNotification({
+        workspaceId: ctx.workspace._id,
+        recipientUserIds: [member.userId],
+        title: 'Compensation Profile Updated',
+        detail: `Your ${parsed.payFrequency} salary profile (${parsed.currency}) was updated by ${ctx.user.name}. Open Payroll to view details.`,
+        href: '/payroll',
+        category: 'payroll',
+        priority: 'normal',
+        eventType: 'salary_updated',
+        sendEmail: true,
+        excludeUserId: ctx.user._id,
+      })
+    }
 
     return ok({
       salary: serializeSalaryProfile(member, profile),

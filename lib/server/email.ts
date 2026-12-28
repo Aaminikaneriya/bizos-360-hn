@@ -1,9 +1,12 @@
+import type mongoose from 'mongoose'
 import { Resend } from 'resend'
+import { EmailLogModel } from '@/lib/models/email-log'
 
 export type EmailSendResult = {
   sent: boolean
   configured: boolean
   devMode: boolean
+  providerMessageId?: string
   devOtp?: string
   devToken?: string
   actionUrl?: string
@@ -29,6 +32,224 @@ export function buildAuthActionUrl(
   const cleanBase = (baseUrl || process.env.NEXT_PUBLIC_APP_URL?.trim() || 'http://localhost:3000').replace(/\/+$/, '')
   const actionPath = purpose === 'verify_email' ? '/verify-email' : '/reset-password'
   return `${cleanBase}${actionPath}?token=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`
+}
+
+export function escapeHtml(value: string) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+export function renderBizosEmailTemplate({
+  preheader,
+  eyebrow = 'BizOS 360',
+  heading,
+  body,
+  highlight,
+  ctaLabel,
+  ctaUrl,
+  footer,
+}: {
+  preheader?: string
+  eyebrow?: string
+  heading: string
+  body: string
+  highlight?: string
+  ctaLabel?: string
+  ctaUrl?: string
+  footer?: string
+}) {
+  const safeUrl = ctaUrl ? escapeHtml(ctaUrl) : ''
+  return `
+    <div style="font-family: 'Manrope', Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 32px; background: #f7f9f7; color: #202923;">
+      ${preheader ? `<div style="display:none;max-height:0;overflow:hidden;">${escapeHtml(preheader)}</div>` : ''}
+      <div style="background: #ffffff; border: 1px solid #e8ede9; border-radius: 16px; padding: 32px;">
+        <p style="font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #7d6435; margin: 0 0 8px;">${escapeHtml(eyebrow)}</p>
+        <h1 style="font-size: 22px; line-height: 1.3; margin: 0 0 12px; color: #202923;">${escapeHtml(heading)}</h1>
+        <p style="font-size: 14px; line-height: 1.65; color: #546058; margin: 0 0 22px;">${escapeHtml(body)}</p>
+        ${
+          highlight
+            ? `<div style="background: #eaf4ee; border-radius: 12px; padding: 14px 18px; margin: 0 0 22px; color: #236b50; font-size: 15px; font-weight: 600;">${escapeHtml(highlight)}</div>`
+            : ''
+        }
+        ${
+          ctaLabel && safeUrl
+            ? `<div style="margin: 0 0 20px; text-align: left;">
+                 <a href="${safeUrl}" style="display: inline-block; background: #236b50; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 22px; border-radius: 10px;">
+                   ${escapeHtml(ctaLabel)}
+                 </a>
+               </div>`
+            : ''
+        }
+        <p style="font-size: 12px; color: #737d76; margin: 20px 0 0; line-height: 1.5; border-top: 1px solid #e8ede9; padding-top: 14px;">
+          ${escapeHtml(footer || 'You received this notification from BizOS 360. You can manage email alerts anytime in Settings → Notifications.')}
+        </p>
+      </div>
+    </div>
+  `
+}
+
+async function recordEmailLog(entry: {
+  workspaceId?: mongoose.Types.ObjectId | string
+  userId?: mongoose.Types.ObjectId | string
+  to: string
+  subject: string
+  category: string
+  eventType: string
+  status: 'sent' | 'failed' | 'skipped'
+  providerMessageId?: string
+  error?: string
+}) {
+  try {
+    await EmailLogModel.create({
+      workspaceId: entry.workspaceId || undefined,
+      userId: entry.userId || undefined,
+      to: entry.to.toLowerCase(),
+      subject: entry.subject.slice(0, 200),
+      category: entry.category,
+      eventType: entry.eventType,
+      status: entry.status,
+      providerMessageId: entry.providerMessageId || '',
+      error: (entry.error || '').slice(0, 800),
+    })
+  } catch {
+    // Email audit logging must never break primary flows
+  }
+}
+
+export async function sendTransactionalEmail({
+  to,
+  subject,
+  heading,
+  body,
+  highlight,
+  ctaLabel,
+  ctaPath,
+  ctaUrl,
+  eyebrow,
+  footer,
+  workspaceId,
+  userId,
+  category = 'system',
+  eventType = 'general',
+}: {
+  to: string
+  subject: string
+  heading: string
+  body: string
+  highlight?: string
+  ctaLabel?: string
+  ctaPath?: string
+  ctaUrl?: string
+  eyebrow?: string
+  footer?: string
+  workspaceId?: mongoose.Types.ObjectId | string
+  userId?: mongoose.Types.ObjectId | string
+  category?: string
+  eventType?: string
+}): Promise<EmailSendResult> {
+  const apiKey = process.env.RESEND_API_KEY?.trim()
+  const from = process.env.RESEND_FROM_EMAIL?.trim() || 'BizOS 360 <onboarding@resend.dev>'
+  const baseUrl = resolveAppBaseUrl()
+  const resolvedUrl = ctaUrl || (ctaPath ? `${baseUrl}${ctaPath.startsWith('/') ? '' : '/'}${ctaPath}` : undefined)
+
+  if (!apiKey) {
+    const isDev = process.env.NODE_ENV !== 'production'
+    await recordEmailLog({
+      workspaceId,
+      userId,
+      to,
+      subject,
+      category,
+      eventType,
+      status: 'skipped',
+      error: 'RESEND_API_KEY is not configured',
+    })
+    return {
+      sent: false,
+      configured: false,
+      devMode: isDev,
+      actionUrl: resolvedUrl,
+      message: 'Email service is not configured (RESEND_API_KEY is missing).',
+    }
+  }
+
+  try {
+    const resend = new Resend(apiKey)
+    const { data, error } = await resend.emails.send({
+      from,
+      to,
+      subject,
+      html: renderBizosEmailTemplate({
+        eyebrow,
+        heading,
+        body,
+        highlight,
+        ctaLabel,
+        ctaUrl: resolvedUrl,
+        footer,
+      }),
+    })
+
+    if (error) {
+      await recordEmailLog({
+        workspaceId,
+        userId,
+        to,
+        subject,
+        category,
+        eventType,
+        status: 'failed',
+        error: error.message,
+      })
+      return {
+        sent: false,
+        configured: true,
+        devMode: false,
+        message: `Resend delivery failed: ${error.message}`,
+      }
+    }
+
+    await recordEmailLog({
+      workspaceId,
+      userId,
+      to,
+      subject,
+      category,
+      eventType,
+      status: 'sent',
+      providerMessageId: data?.id || '',
+    })
+
+    return {
+      sent: true,
+      configured: true,
+      devMode: false,
+      providerMessageId: data?.id || '',
+      message: `Email sent to ${to}.`,
+    }
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : 'Unexpected Resend transport error.'
+    await recordEmailLog({
+      workspaceId,
+      userId,
+      to,
+      subject,
+      category,
+      eventType,
+      status: 'failed',
+      error: reason,
+    })
+    return {
+      sent: false,
+      configured: true,
+      devMode: false,
+      message: `Resend delivery failed: ${reason}`,
+    }
+  }
 }
 
 export async function sendAuthEmail({
@@ -64,6 +285,14 @@ export async function sendAuthEmail({
 
   if (!apiKey) {
     const isDev = process.env.NODE_ENV !== 'production'
+    await recordEmailLog({
+      to,
+      subject,
+      category: 'system',
+      eventType: purpose,
+      status: 'skipped',
+      error: 'RESEND_API_KEY is not configured',
+    })
     if (isDev) {
       console.info(
         `[BizOS Dev Email Notice] RESEND_API_KEY is not configured. ${purpose} link for ${to}: ${actionUrl} (OTP: ${otp})`,
@@ -82,7 +311,7 @@ export async function sendAuthEmail({
 
   try {
     const resend = new Resend(apiKey)
-    const { error } = await resend.emails.send({
+    const { data, error } = await resend.emails.send({
       from,
       to,
       subject,
@@ -110,6 +339,7 @@ export async function sendAuthEmail({
     })
 
     if (error) {
+      await recordEmailLog({ to, subject, category: 'system', eventType: purpose, status: 'failed', error: error.message })
       return {
         sent: false,
         configured: true,
@@ -118,10 +348,12 @@ export async function sendAuthEmail({
       }
     }
 
+    await recordEmailLog({ to, subject, category: 'system', eventType: purpose, status: 'sent', providerMessageId: data?.id || '' })
     return {
       sent: true,
       configured: true,
       devMode: false,
+      providerMessageId: data?.id || '',
       message:
         purpose === 'verify_email'
           ? `Verification email sent to ${to}. Check your inbox for the verification link or 6-digit code.`
@@ -129,6 +361,7 @@ export async function sendAuthEmail({
     }
   } catch (err) {
     const reason = err instanceof Error ? err.message : 'Unexpected Resend transport error.'
+    await recordEmailLog({ to, subject, category: 'system', eventType: purpose, status: 'failed', error: reason })
     return {
       sent: false,
       configured: true,

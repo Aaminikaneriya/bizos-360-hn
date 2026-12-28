@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import { FinanceTransactionModel } from '@/lib/models/finance-transaction'
+import { MembershipModel } from '@/lib/models/membership'
 import { PayrollRecordModel } from '@/lib/models/payroll-record'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification } from '@/lib/server/notifications'
 import { ApiError, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 import { assertValidObjectId } from '@/lib/server/crm'
@@ -169,6 +171,35 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       target: `${record.payslipNumber} · ${record.employeeName}`,
       type: 'payment',
     })
+
+    if (parsed.action && ['approve', 'mark_paid', 'mark_failed'].includes(parsed.action)) {
+      const empMember = await MembershipModel.findOne({
+        _id: record.membershipId,
+        workspaceId: ctx.workspace._id,
+      })
+        .select('userId')
+        .lean()
+      if (empMember?.userId) {
+        const payTitle =
+          parsed.action === 'mark_paid'
+            ? `Salary Paid: ${record.periodLabel}`
+            : parsed.action === 'mark_failed'
+              ? `Payroll Payment Issue: ${record.periodLabel}`
+              : `Payroll Approved: ${record.periodLabel}`
+        void dispatchNotification({
+          workspaceId: ctx.workspace._id,
+          recipientUserIds: [empMember.userId],
+          title: payTitle,
+          detail: `Payslip ${record.payslipNumber} (${record.currency} ${record.netSalary}) status: ${record.paymentStatus}.`,
+          href: '/payroll',
+          category: 'payroll',
+          priority: parsed.action === 'mark_failed' ? 'high' : 'normal',
+          eventType: `payroll_${parsed.action}`,
+          sendEmail: true,
+          excludeUserId: ctx.user._id,
+        })
+      }
+    }
 
     return ok({ record: serializePayrollRecord(record.toObject()) })
   } catch (err) {

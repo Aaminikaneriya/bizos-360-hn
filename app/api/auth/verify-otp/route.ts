@@ -10,6 +10,7 @@ import {
   hashSecretToken,
   signSessionToken,
 } from '@/lib/server/auth'
+import { sendTransactionalEmail } from '@/lib/server/email'
 import { checkRateLimit, getClientIp } from '@/lib/server/rate-limit'
 
 const verifySchema = z.object({
@@ -107,6 +108,18 @@ export async function POST(request: Request) {
         action: 'verified email address',
         target: user.email,
         type: 'security',
+      })
+      void sendTransactionalEmail({
+        to: user.email,
+        subject: 'Welcome to BizOS 360',
+        heading: `Welcome aboard, ${user.name}!`,
+        body: 'Your email address is verified and your BizOS 360 workspace is ready. Start organizing clients, projects, tasks, HR, payroll, and billing in one place.',
+        ctaLabel: 'Open Dashboard',
+        ctaPath: '/overview',
+        workspaceId,
+        userId: user._id,
+        category: 'system',
+        eventType: 'welcome',
       })
     }
 

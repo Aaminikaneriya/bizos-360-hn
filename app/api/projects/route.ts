@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ProjectModel } from '@/lib/models/project'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification } from '@/lib/server/notifications'
 import { ApiError, created, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 import { assertValidObjectId, resolveWorkspaceMember } from '@/lib/server/crm'
@@ -154,6 +155,20 @@ export async function POST(request: Request) {
       target: parsed.name,
       type: 'project',
       metadata: { projectId: project._id.toString() },
+    })
+
+    void dispatchNotification({
+      workspaceId: ctx.workspace._id,
+      recipientUserIds: [manager.userId, ...verifiedMembers.map((m) => m.userId)],
+      title: `New Project: ${parsed.name}`,
+      detail: `${ctx.user.name} created project "${parsed.name}" for ${client?.company || parsed.clientName || 'Internal'}.`,
+      href: `/projects/${project._id.toString()}`,
+      category: 'project',
+      priority: parsed.priority === 'high' ? 'high' : 'normal',
+      eventType: 'project_created',
+      sendEmail: true,
+      dedupeKey: `project-created-${project._id.toString()}`,
+      excludeUserId: ctx.user._id,
     })
 
     const memberMap = await buildWorkspaceMemberMap(ctx.workspace._id)

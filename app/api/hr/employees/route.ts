@@ -14,6 +14,7 @@ import { MembershipModel } from '@/lib/models/membership'
 import { SalaryProfileModel } from '@/lib/models/salary-profile'
 import { UserModel } from '@/lib/models/user'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification, getWorkspaceUserIdsByRoles } from '@/lib/server/notifications'
 import { ApiError, created, handleApiError, ok } from '@/lib/server/api-response'
 import { makeInitials, requireAuth } from '@/lib/server/auth'
 import { assertValidObjectId } from '@/lib/server/crm'
@@ -314,6 +315,21 @@ export async function POST(request: Request) {
       action: 'registered employee',
       target: `${parsed.name} (${employeeCode})`,
       type: 'team',
+    })
+
+    const hrRecipients = await getWorkspaceUserIdsByRoles(ctx.workspace._id, ['Owner', 'Admin'])
+    void dispatchNotification({
+      workspaceId: ctx.workspace._id,
+      recipientUserIds: [...hrRecipients, existingUser?._id],
+      title: `New Employee Joined: ${parsed.name}`,
+      detail: `${parsed.name} (${employeeCode}) joined ${parsed.department} as ${parsed.designation}.`,
+      href: `/hr/${member._id.toString()}`,
+      category: 'hr',
+      priority: 'normal',
+      eventType: 'employee_joined',
+      sendEmail: Boolean(existingUser?._id),
+      dedupeKey: `hr-joined-${member._id.toString()}`,
+      excludeUserId: ctx.user._id,
     })
 
     return created({

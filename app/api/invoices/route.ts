@@ -3,6 +3,7 @@ import { invoiceStatuses } from '@/lib/invoices-data'
 import { ClientModel } from '@/lib/models/client'
 import { InvoiceModel, type InvoiceDoc } from '@/lib/models/invoice'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification, getWorkspaceUserIdsByRoles } from '@/lib/server/notifications'
 import { ApiError, created, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 import { assertValidObjectId } from '@/lib/server/crm'
@@ -160,6 +161,21 @@ export async function POST(request: Request) {
       action: 'issued invoice',
       target: `${number} · ${parsed.clientCompany}`,
       type: 'payment',
+    })
+
+    const invRecipients = await getWorkspaceUserIdsByRoles(ctx.workspace._id, ['Owner', 'Admin'])
+    void dispatchNotification({
+      workspaceId: ctx.workspace._id,
+      recipientUserIds: invRecipients,
+      title: `New Invoice: ${number}`,
+      detail: `${ctx.user.name} issued ${number} (${inv.currency} ${inv.total}) for ${parsed.clientCompany}. Due ${parsed.dueDate}.`,
+      href: '/invoices',
+      category: 'finance',
+      priority: parsed.status === 'overdue' ? 'high' : 'normal',
+      eventType: 'invoice_created',
+      sendEmail: parsed.status !== 'draft',
+      dedupeKey: `inv-created-${inv._id.toString()}`,
+      excludeUserId: ctx.user._id,
     })
 
     return created({

@@ -4,6 +4,7 @@ import { MembershipModel } from '@/lib/models/membership'
 import { ProjectModel } from '@/lib/models/project'
 import { TaskModel } from '@/lib/models/task'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification } from '@/lib/server/notifications'
 import { ApiError, created, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 
@@ -154,6 +155,22 @@ export async function POST(request: Request) {
       target: `${key} · ${parsed.title}`,
       type: 'task',
     })
+
+    if (assignee?.userId) {
+      void dispatchNotification({
+        workspaceId: ctx.workspace._id,
+        recipientUserIds: [assignee.userId],
+        title: `New Task Assigned: ${key}`,
+        detail: `${ctx.user.name} assigned "${parsed.title}" (${parsed.priority} priority) to you.`,
+        href: '/tasks',
+        category: 'task',
+        priority: parsed.priority === 'urgent' ? 'critical' : parsed.priority === 'high' ? 'high' : 'normal',
+        eventType: 'task_assigned',
+        sendEmail: true,
+        dedupeKey: `task-assigned-${createdDoc._id.toString()}`,
+        excludeUserId: ctx.user._id,
+      })
+    }
 
     return created({
       task: serializeTask(createdDoc.toObject() as unknown as Record<string, unknown> & { _id: { toString(): string } }),

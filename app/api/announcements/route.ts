@@ -2,6 +2,7 @@ import mongoose from 'mongoose'
 import { z } from 'zod'
 import { AnnouncementModel } from '@/lib/models/announcement'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification, getWorkspaceUserIdsByRoles } from '@/lib/server/notifications'
 import { created, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 
@@ -82,6 +83,21 @@ export async function POST(request: Request) {
       action: 'published announcement',
       target: parsed.title,
       type: 'announcement',
+    })
+
+    const annRecipients = await getWorkspaceUserIdsByRoles(ctx.workspace._id, ['Owner', 'Admin', 'Manager', 'Employee'])
+    void dispatchNotification({
+      workspaceId: ctx.workspace._id,
+      recipientUserIds: annRecipients,
+      title: `Announcement: ${parsed.title}`,
+      detail: parsed.body.slice(0, 220),
+      href: '/announcements',
+      category: 'announcement',
+      priority: parsed.pinned ? 'high' : 'normal',
+      eventType: 'announcement_published',
+      sendEmail: Boolean(parsed.pinned),
+      dedupeKey: `announcement-${createdDoc._id.toString()}`,
+      excludeUserId: ctx.user._id,
     })
 
     return created({

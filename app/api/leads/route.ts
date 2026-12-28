@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { LeadModel } from '@/lib/models/lead'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification, getWorkspaceUserIdsByRoles } from '@/lib/server/notifications'
 import { created, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 import { ISO_DATE_RE, resolveWorkspaceMember } from '@/lib/server/crm'
@@ -78,6 +79,20 @@ export async function POST(request: Request) {
       action: 'created lead',
       target: `${parsed.company} (${parsed.name})`,
       type: 'client',
+    })
+
+    const crmRecipients = await getWorkspaceUserIdsByRoles(ctx.workspace._id, ['Owner', 'Admin', 'Manager'])
+    void dispatchNotification({
+      workspaceId: ctx.workspace._id,
+      recipientUserIds: [owner.userId, ...crmRecipients],
+      title: `New Lead: ${parsed.company}`,
+      detail: `${ctx.user.name} added lead ${parsed.name} from ${parsed.company}.`,
+      href: '/clients',
+      category: 'crm',
+      priority: 'normal',
+      eventType: 'lead_created',
+      dedupeKey: `lead-created-${lead._id.toString()}`,
+      excludeUserId: ctx.user._id,
     })
 
     return created({

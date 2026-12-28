@@ -3,6 +3,7 @@ import { paymentMethods, roundMoney } from '@/lib/invoices-data'
 import { FinanceTransactionModel } from '@/lib/models/finance-transaction'
 import { InvoiceModel, type InvoiceDoc } from '@/lib/models/invoice'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification, getWorkspaceUserIdsByRoles } from '@/lib/server/notifications'
 import { ApiError, created, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 import { assertValidObjectId } from '@/lib/server/crm'
@@ -110,6 +111,21 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           : `recorded partial payment (${inv.currency} ${amount}) on ${inv.number} for`,
       target: inv.clientCompany,
       type: 'payment',
+    })
+
+    const finRecipients = await getWorkspaceUserIdsByRoles(ctx.workspace._id, ['Owner', 'Admin'])
+    void dispatchNotification({
+      workspaceId: ctx.workspace._id,
+      recipientUserIds: finRecipients,
+      title: `Payment Recorded: ${inv.number}`,
+      detail: `${inv.currency} ${amount} received from ${inv.clientCompany} (Ref: ${parsed.reference}). Status: ${inv.status}.`,
+      href: '/invoices',
+      category: 'finance',
+      priority: 'normal',
+      eventType: 'invoice_payment_recorded',
+      sendEmail: true,
+      dedupeKey: `inv-pay-${inv._id.toString()}-${parsed.reference}`,
+      excludeUserId: ctx.user._id,
     })
 
     return created({

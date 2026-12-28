@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { SubscriptionModel } from '@/lib/models/subscription'
 import { WorkspaceModel } from '@/lib/models/workspace'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification, getWorkspaceUserIdsByRoles } from '@/lib/server/notifications'
 import { ApiError, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 
@@ -58,6 +59,19 @@ export async function POST(request: Request) {
         action: 'switched subscription to',
         target: 'Free plan',
         type: 'billing',
+      })
+
+      const billingAdmins = await getWorkspaceUserIdsByRoles(ctx.workspace._id, ['Owner', 'Admin'])
+      void dispatchNotification({
+        workspaceId: ctx.workspace._id,
+        recipientUserIds: billingAdmins,
+        title: 'Subscription Updated: Free Plan',
+        detail: `${ctx.user.name} switched the workspace subscription to the Free plan.`,
+        href: '/settings',
+        category: 'billing',
+        priority: 'normal',
+        eventType: 'subscription_changed',
+        sendEmail: true,
       })
 
       return ok({

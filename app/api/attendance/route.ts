@@ -5,6 +5,7 @@ import { EmployeeProfileModel } from '@/lib/models/employee-profile'
 import { HolidayModel } from '@/lib/models/holiday'
 import { MembershipModel } from '@/lib/models/membership'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification, getWorkspaceUserIdsByRoles } from '@/lib/server/notifications'
 import { ApiError, created, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 import { assertValidObjectId } from '@/lib/server/crm'
@@ -520,6 +521,21 @@ export async function POST(request: Request) {
       action: `requested ${parsed.leaveType.toLowerCase()} leave for`,
       target: `${targetMember.name} (${parsed.startDate} – ${parsed.endDate})`,
       type: 'leave',
+    })
+
+    const approverIds = await getWorkspaceUserIdsByRoles(ctx.workspace._id, ['Owner', 'Admin', 'Manager'])
+    void dispatchNotification({
+      workspaceId: ctx.workspace._id,
+      recipientUserIds: approverIds,
+      title: `Leave Request: ${targetMember.name}`,
+      detail: `${targetMember.name} requested ${days} day(s) of ${parsed.leaveType} leave (${parsed.startDate} to ${parsed.endDate}).`,
+      href: '/attendance',
+      category: 'attendance',
+      priority: 'normal',
+      eventType: 'leave_requested',
+      sendEmail: true,
+      dedupeKey: `leave-req-${leave._id.toString()}`,
+      excludeUserId: ctx.user._id,
     })
 
     return created({

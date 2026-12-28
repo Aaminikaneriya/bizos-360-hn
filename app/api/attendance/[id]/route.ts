@@ -4,6 +4,7 @@ import { AttendanceModel } from '@/lib/models/attendance'
 import { EmployeeProfileModel } from '@/lib/models/employee-profile'
 import { MembershipModel } from '@/lib/models/membership'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification } from '@/lib/server/notifications'
 import { ApiError, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 import { assertValidObjectId } from '@/lib/server/crm'
@@ -227,7 +228,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     const targetMember = await MembershipModel.findOne({
       _id: leave.membershipId,
       workspaceId: ctx.workspace._id,
-    }).select('timezone status')
+    }).select('timezone status userId')
     if (targetMember) {
       const tz = resolveTimezone(targetMember.timezone, ctx.workspace.locale?.timezone)
       const { dateIso: localToday } = getLocalDateAndTime(new Date(), tz)
@@ -252,6 +253,22 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       target: `${leave.memberName} (${leave.startDate} – ${leave.endDate})`,
       type: 'leave',
     })
+
+    if (parsed.status && (parsed.status === 'approved' || parsed.status === 'declined') && targetMember?.userId) {
+      void dispatchNotification({
+        workspaceId: ctx.workspace._id,
+        recipientUserIds: [targetMember.userId],
+        title: `Leave Request ${parsed.status === 'approved' ? 'Approved' : 'Declined'}`,
+        detail: `Your ${leave.leaveType} leave (${leave.startDate} to ${leave.endDate}) was ${parsed.status} by ${ctx.user.name}.`,
+        href: '/attendance',
+        category: 'attendance',
+        priority: parsed.status === 'approved' ? 'normal' : 'high',
+        eventType: `leave_${parsed.status}`,
+        sendEmail: true,
+        dedupeKey: `leave-${parsed.status}-${leave._id.toString()}`,
+        excludeUserId: ctx.user._id,
+      })
+    }
 
     return ok({
       id: leave._id.toString(),

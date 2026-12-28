@@ -2,9 +2,11 @@ import mongoose from 'mongoose'
 import { z } from 'zod'
 import { ActivityLogModel } from '@/lib/models/activity-log'
 import { ClientModel } from '@/lib/models/client'
+import { MembershipModel } from '@/lib/models/membership'
 import { ProjectModel } from '@/lib/models/project'
 import { TaskModel } from '@/lib/models/task'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification } from '@/lib/server/notifications'
 import { ApiError, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
 import { resolveWorkspaceMember } from '@/lib/server/crm'
@@ -217,6 +219,33 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     })
 
     const memberMap = await buildWorkspaceMemberMap(ctx.workspace._id)
+
+    if (parsed.status || parsed.addMilestone || parsed.toggleMilestoneId) {
+      const teamMemberIds = (project.teamIds || []).map((tid: { toString(): string }) => tid.toString())
+      const teamDocs = await MembershipModel.find({
+        _id: { $in: teamMemberIds },
+        workspaceId: ctx.workspace._id,
+        userId: { $ne: null },
+      })
+        .select('userId')
+        .lean()
+      void dispatchNotification({
+        workspaceId: ctx.workspace._id,
+        recipientUserIds: teamDocs.map((m) => m.userId),
+        title: `Project Updated: ${project.name}`,
+        detail: parsed.addMilestone
+          ? `${ctx.user.name} added milestone "${parsed.addMilestone.title}".`
+          : parsed.status
+            ? `${ctx.user.name} marked "${project.name}" as ${parsed.status.replace('_', ' ')}.`
+            : `${ctx.user.name} updated milestone progress on "${project.name}" (${project.progress}%).`,
+        href: `/projects/${project._id.toString()}`,
+        category: 'project',
+        priority: parsed.status === 'on_hold' ? 'high' : 'normal',
+        eventType: 'project_updated',
+        sendEmail: Boolean(parsed.status),
+        excludeUserId: ctx.user._id,
+      })
+    }
 
     return ok({
       project: serializeProject(

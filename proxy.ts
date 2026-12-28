@@ -16,6 +16,7 @@ const PROTECTED_PREFIXES = [
   '/attendance',
   '/reports',
   '/announcements',
+  '/notifications',
   '/settings',
   '/checkout',
 ]
@@ -72,6 +73,7 @@ export const config = {
     '/attendance/:path*',
     '/reports/:path*',
     '/announcements/:path*',
+    '/notifications/:path*',
     '/settings/:path*',
     '/checkout/:path*',
   ],

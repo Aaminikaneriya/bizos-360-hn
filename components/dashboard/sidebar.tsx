@@ -3,6 +3,7 @@
 import {
   BadgeDollarSign,
   BarChart3,
+  Bell,
   CalendarCheck,
   Check,
   ChevronsUpDown,
@@ -60,6 +61,7 @@ export const primaryNav: NavItem[] = [
   { label: 'Attendance & Leave', icon: CalendarCheck, href: '/attendance' },
   { label: 'Reports & Analytics', icon: BarChart3, href: '/reports' },
   { label: 'Announcements', icon: Megaphone, href: '/announcements' },
+  { label: 'Notifications', icon: Bell, href: '/notifications' },
 ]
 
 export const settingsNav: NavItem = {

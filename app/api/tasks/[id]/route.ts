@@ -4,6 +4,7 @@ import { MembershipModel } from '@/lib/models/membership'
 import { ProjectModel } from '@/lib/models/project'
 import { TaskModel } from '@/lib/models/task'
 import { logActivity } from '@/lib/server/activity'
+import { dispatchNotification } from '@/lib/server/notifications'
 import { ApiError, handleApiError, ok } from '@/lib/server/api-response'
 import { makeInitials, requireAuth } from '@/lib/server/auth'
 
@@ -96,6 +97,34 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     await task.save()
     const obj = task.toObject()
+
+    if (obj.assigneeId && (parsed.assigneeId || parsed.status || parsed.addComment)) {
+      const targetMember = await MembershipModel.findOne({ _id: obj.assigneeId, workspaceId: ctx.workspace._id })
+        .select('userId')
+        .lean()
+      if (targetMember?.userId) {
+        const title = parsed.addComment
+          ? `New Comment on ${obj.key}`
+          : parsed.status === 'done'
+            ? `Task Completed: ${obj.key}`
+            : `Task Updated: ${obj.key}`
+        const detail = parsed.addComment
+          ? `${ctx.user.name} commented on "${obj.title}": ${parsed.addComment.slice(0, 140)}`
+          : `${ctx.user.name} updated "${obj.title}" (Status: ${obj.status.replace('_', ' ')}).`
+        void dispatchNotification({
+          workspaceId: ctx.workspace._id,
+          recipientUserIds: [targetMember.userId],
+          title,
+          detail,
+          href: '/tasks',
+          category: 'task',
+          priority: obj.priority === 'urgent' ? 'critical' : obj.priority === 'high' ? 'high' : 'normal',
+          eventType: parsed.addComment ? 'task_comment' : 'task_updated',
+          sendEmail: Boolean(parsed.assigneeId || parsed.status === 'done'),
+          excludeUserId: ctx.user._id,
+        })
+      }
+    }
 
     return ok({
       task: {
