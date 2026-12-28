@@ -1,75 +1,42 @@
 import { z } from 'zod'
+import { invoiceStatuses } from '@/lib/invoices-data'
 import { ClientModel } from '@/lib/models/client'
-import { InvoiceModel } from '@/lib/models/invoice'
+import { InvoiceModel, type InvoiceDoc } from '@/lib/models/invoice'
 import { logActivity } from '@/lib/server/activity'
-import { created, handleApiError, ok } from '@/lib/server/api-response'
+import { ApiError, created, handleApiError, ok } from '@/lib/server/api-response'
 import { requireAuth } from '@/lib/server/auth'
+import { assertValidObjectId } from '@/lib/server/crm'
+import {
+  ISO_DATE_RE,
+  generateNextInvoiceNumber,
+  recalculateInvoiceTotals,
+  serializeInvoice,
+  syncPaymentToFinance,
+} from '@/lib/server/invoices'
 
 const lineItemSchema = z.object({
-  description: z.string().trim().min(1),
-  quantity: z.number().min(1),
-  unitPrice: z.number().min(0),
+  description: z.string().trim().min(1, 'Line item description is required.').max(200),
+  quantity: z.number().min(0.01, 'Quantity must be positive.').max(100_000),
+  unitPrice: z.number().min(0, 'Unit price cannot be negative.').max(10_000_000),
+  taxRate: z.number().min(0).max(50).optional().default(0),
 })
 
 const createInvoiceSchema = z.object({
-  clientCompany: z.string().trim().min(1),
-  clientContact: z.string().trim().optional().default(''),
-  clientEmail: z.string().trim().email().toLowerCase(),
-  project: z.string().trim().optional().default('General Retainer'),
-  issueDate: z.string().min(1),
-  dueDate: z.string().min(1),
-  status: z.enum(['paid', 'pending', 'overdue', 'draft']).default('pending'),
+  clientId: z.string().optional(),
+  clientCompany: z.string().trim().min(1, 'Client company is required.').max(160),
+  clientContact: z.string().trim().max(120).optional().default(''),
+  clientEmail: z.string().trim().email('Valid billing email is required.').toLowerCase(),
+  project: z.string().trim().max(160).optional().default('General Retainer'),
+  issueDate: z.string().regex(ISO_DATE_RE, 'Issue date must be YYYY-MM-DD.'),
+  dueDate: z.string().regex(ISO_DATE_RE, 'Due date must be YYYY-MM-DD.'),
+  paymentTerms: z.string().trim().max(40).optional().default('Net 14'),
+  status: z.enum(invoiceStatuses).default('draft'),
   currency: z.enum(['USD', 'EUR', 'GBP']).default('USD'),
   taxRate: z.number().min(0).max(50).default(0),
-  discountAmount: z.number().min(0).default(0),
+  discountAmount: z.number().min(0).max(10_000_000).default(0),
   items: z.array(lineItemSchema).min(1, 'Add at least one line item.'),
-  notes: z.string().trim().max(1000).optional().default(''),
+  notes: z.string().trim().max(1200).optional().default(''),
 })
-
-function computeAmounts(items: { quantity: number; unitPrice: number }[], taxRate: number, discountAmount: number) {
-  const subtotal = items.reduce((s, item) => s + item.quantity * item.unitPrice, 0)
-  const discounted = Math.max(0, subtotal - discountAmount)
-  const total = Math.round(discounted * (1 + taxRate / 100))
-  return { subtotal, total }
-}
-
-function serializeInvoice(inv: Record<string, unknown> & { _id: { toString(): string } }) {
-  return {
-    id: inv._id.toString(),
-    number: inv.number,
-    clientCompany: inv.clientCompany,
-    clientContact: inv.clientContact || '',
-    clientEmail: inv.clientEmail,
-    project: inv.projectName || 'General Retainer',
-    issueDate: inv.issueDate,
-    dueDate: inv.dueDate,
-    paidDate: inv.paidDate || undefined,
-    status: inv.status,
-    currency: inv.currency,
-    taxRate: Number(inv.taxRate || 0),
-    discountAmount: Number(inv.discountAmount || 0),
-    subtotal: Number(inv.subtotal || 0),
-    total: Number(inv.total || 0),
-    items: Array.isArray(inv.items)
-      ? inv.items.map((item: Record<string, unknown> & { _id?: { toString(): string } }) => ({
-          id: item._id?.toString() || '',
-          description: item.description,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice,
-        }))
-      : [],
-    notes: inv.notes || '',
-    events: Array.isArray(inv.events)
-      ? inv.events.map((ev: Record<string, unknown> & { _id?: { toString(): string } }) => ({
-          id: ev._id?.toString() || '',
-          label: ev.label,
-          date: ev.date,
-          method: ev.method || undefined,
-        }))
-      : [],
-    reminderSentAt: inv.reminderSentAt || undefined,
-  }
-}
 
 export async function GET(request: Request) {
   try {
@@ -77,10 +44,14 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url)
     const q = (searchParams.get('q') || '').trim()
     const status = searchParams.get('status')
+    const clientId = searchParams.get('clientId')
     const sort = searchParams.get('sort') || 'newest'
+    const todayIso = new Date().toISOString().slice(0, 10)
 
     const filter: Record<string, unknown> = { workspaceId: ctx.workspace._id }
-    if (status && status !== 'all') filter.status = status
+    if (clientId) {
+      filter.clientId = assertValidObjectId(clientId, 'client')
+    }
     if (q) {
       const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
       filter.$or = [{ number: rx }, { clientCompany: rx }, { clientContact: rx }, { projectName: rx }]
@@ -89,10 +60,13 @@ export async function GET(request: Request) {
     const sortSpec: Record<string, 1 | -1> =
       sort === 'amount' ? { total: -1 } : sort === 'due' ? { dueDate: 1 } : { issueDate: -1, createdAt: -1 }
 
-    const invoices = await InvoiceModel.find(filter).sort(sortSpec).lean()
-    return ok({
-      invoices: invoices.map((i) => serializeInvoice(i as unknown as Record<string, unknown> & { _id: { toString(): string } })),
-    })
+    const raw = (await InvoiceModel.find(filter).sort(sortSpec).lean()) as unknown as InvoiceDoc[]
+    let invoices = raw.map((inv) => serializeInvoice(inv, { includeShareToken: true, todayIso }))
+    if (status && status !== 'all') {
+      invoices = invoices.filter((i) => i.status === status)
+    }
+
+    return ok({ invoices })
   } catch (err) {
     return handleApiError(err)
   }
@@ -103,18 +77,26 @@ export async function POST(request: Request) {
     const ctx = await requireAuth({ roles: ['Owner', 'Admin', 'Manager'] })
     const parsed = createInvoiceSchema.parse(await request.json())
 
-    const existingCount = await InvoiceModel.countDocuments({ workspaceId: ctx.workspace._id })
-    let num = 2420 + existingCount
-    while (await InvoiceModel.exists({ workspaceId: ctx.workspace._id, number: `INV-${num}` })) {
-      num += 1
+    if (parsed.dueDate < parsed.issueDate) {
+      throw new ApiError('Due date must be on or after the issue date.', 400)
     }
-    const number = `INV-${num}`
 
-    const client = await ClientModel.findOne({ workspaceId: ctx.workspace._id, company: parsed.clientCompany })
-    const { subtotal, total } = computeAmounts(parsed.items, parsed.taxRate, parsed.discountAmount)
+    let client = null
+    if (parsed.clientId) {
+      const clientObjId = assertValidObjectId(parsed.clientId, 'client')
+      client = await ClientModel.findOne({ _id: clientObjId, workspaceId: ctx.workspace._id })
+      if (!client) throw new ApiError('Client not found in this workspace.', 404)
+    } else {
+      client = await ClientModel.findOne({
+        workspaceId: ctx.workspace._id,
+        company: parsed.clientCompany,
+      })
+    }
+
+    const number = await generateNextInvoiceNumber(ctx.workspace._id)
     const todayIso = new Date().toISOString().slice(0, 10)
 
-    const inv = await InvoiceModel.create({
+    const inv = new InvoiceModel({
       workspaceId: ctx.workspace._id,
       number,
       clientId: client?._id,
@@ -124,17 +106,51 @@ export async function POST(request: Request) {
       projectName: parsed.project,
       issueDate: parsed.issueDate,
       dueDate: parsed.dueDate,
+      paymentTerms: parsed.paymentTerms,
       paidDate: parsed.status === 'paid' ? todayIso : '',
       status: parsed.status,
       currency: parsed.currency,
       taxRate: parsed.taxRate,
       discountAmount: parsed.discountAmount,
-      subtotal,
-      total,
       items: parsed.items,
       notes: parsed.notes,
       events: [{ label: `Invoice created by ${ctx.user.name}`, date: todayIso }],
-    })
+    }) as InvoiceDoc
+
+    recalculateInvoiceTotals(inv, todayIso)
+
+    // If created directly as Paid, record a matching payment entry and sync to Finance
+    if (parsed.status === 'paid' && inv.total > 0) {
+      const txId = await syncPaymentToFinance({
+        workspaceId: ctx.workspace._id,
+        invoiceNumber: inv.number,
+        clientCompany: inv.clientCompany,
+        projectName: inv.projectName,
+        currency: inv.currency,
+        amount: inv.total,
+        date: todayIso,
+        method: 'Bank Transfer',
+        externalReference: `INIT-${inv.number}`,
+        notes: 'Recorded upon invoice creation',
+        actorId: ctx.user._id,
+        actorName: ctx.user.name,
+      })
+      inv.payments.push({
+        amount: inv.total,
+        date: todayIso,
+        method: 'Bank Transfer',
+        reference: `INIT-${inv.number}`,
+        notes: 'Paid in full on creation',
+        recordedById: ctx.user._id,
+        recordedByName: ctx.user.name,
+        financeTransactionId: txId,
+      } as typeof inv.payments[number])
+      inv.amountPaid = inv.total
+      inv.balanceDue = 0
+      inv.paidDate = todayIso
+    }
+
+    await inv.save()
 
     await logActivity({
       workspaceId: ctx.workspace._id,
@@ -147,7 +163,7 @@ export async function POST(request: Request) {
     })
 
     return created({
-      invoice: serializeInvoice(inv.toObject() as unknown as Record<string, unknown> & { _id: { toString(): string } }),
+      invoice: serializeInvoice(inv.toObject() as unknown as InvoiceDoc, { includeShareToken: true, todayIso }),
     })
   } catch (err) {
     return handleApiError(err)
